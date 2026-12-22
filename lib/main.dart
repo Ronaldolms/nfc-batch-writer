@@ -36,25 +36,30 @@ class _NfcBatchWriterAppState extends State<NfcBatchWriterApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'NFC Studio Pro — Batch Writer',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF006D77),
-          brightness: Brightness.light,
-        ),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF00B4D8),
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-      ),
-      themeMode: ThemeMode.system,
-      home: _HomeShell(controller: _controller),
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'NFC Studio Pro — Batch Writer',
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: const Color(0xFF006D77),
+              brightness: Brightness.light,
+            ),
+            useMaterial3: true,
+          ),
+          darkTheme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: const Color(0xFF00B4D8),
+              brightness: Brightness.dark,
+            ),
+            useMaterial3: true,
+          ),
+          themeMode: _controller.themeMode,
+          home: _HomeShell(controller: _controller),
+        );
+      },
     );
   }
 }
@@ -70,6 +75,75 @@ class _HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<_HomeShell> {
   int _tabIndex = 0;
+
+  IconData _themeIcon(ThemeMode mode) => switch (mode) {
+        ThemeMode.dark => Icons.dark_mode_rounded,
+        ThemeMode.light => Icons.light_mode_rounded,
+        ThemeMode.system => Icons.brightness_auto_rounded,
+      };
+
+  void _showQuickGuide(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.nfc_rounded),
+            SizedBox(width: 8),
+            Text('Guia Rápido — NFC Studio Pro'),
+          ],
+        ),
+        content: const SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '1. Escolher Conteúdo (Aba Catálogo)',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Text(
+                  'Toque em um Modelo Pronto (1 Clique) ou escolha qualquer um dos 32 tipos NFC. Use variáveis como {n:4}, {rand8}, {uuid} e {hex8} para gerar tags únicas.',
+                ),
+                SizedBox(height: 10),
+                Text(
+                  '2. Gravar 100% GRÁTIS no iPhone',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Text(
+                  'Instale o app gratuito "NFC TagWriter by NXP" na App Store. Na aba Fila ou Pro/1M, baixe o arquivo .csv no formato NXP TagWriter e abra em Write tags → Write from CSV.',
+                ),
+                SizedBox(height: 10),
+                Text(
+                  '3. Produção em Massa (1.000.000 de Tags)',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Text(
+                  'Na aba Pro / 1M, gere blocos automáticos de 10.000 ou 50.000 tags por arquivo CSV com avanço automático de numeração e prévia instantânea de bytes/chip.',
+                ),
+                SizedBox(height: 10),
+                Text(
+                  '4. Analisar & Auditar Tags (Aba Analisar)',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Text(
+                  'Inspecione fabricante, chip, memória livre, UID em 4 formatos, Hex Dump, Auditoria QA automática contra a Fila e exporte o inventário completo em CSV.',
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Entendi'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -91,13 +165,23 @@ class _HomeShellState extends State<_HomeShell> {
             actions: [
               if (widget.controller.simulationMode)
                 Padding(
-                  padding: const EdgeInsets.only(right: 12),
+                  padding: const EdgeInsets.only(right: 4),
                   child: Chip(
-                    avatar: const Icon(Icons.science, size: 16),
+                    avatar: const Icon(Icons.science, size: 15),
                     label: const Text('Simulação'),
                     visualDensity: VisualDensity.compact,
                   ),
                 ),
+              IconButton(
+                tooltip: 'Alternar tema (Auto / Escuro / Claro)',
+                onPressed: widget.controller.cycleThemeMode,
+                icon: Icon(_themeIcon(widget.controller.themeMode)),
+              ),
+              IconButton(
+                tooltip: 'Guia Rápido',
+                onPressed: () => _showQuickGuide(context),
+                icon: const Icon(Icons.help_outline_rounded),
+              ),
             ],
           ),
           body: IndexedStack(

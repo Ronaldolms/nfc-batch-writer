@@ -297,6 +297,22 @@ void main() {
       final cloned = controller.cloneInspectedTagToQueue(copies: 3);
       expect(cloned, 3);
       expect(controller.totalCount, 5);
+
+      // QA match & technical report
+      final match = controller.findMatchingQueueItem(controller.lastInspectedTag!);
+      expect(match, isNotNull);
+      final report = controller.buildTechnicalReport(controller.lastInspectedTag!);
+      expect(report, contains('RELATÓRIO TÉCNICO NFC STUDIO PRO'));
+      expect(report, contains('Auditoria QA: VALIDADA'));
+
+      // JSON backup & restore
+      final backupJson = controller.exportQueueJson();
+      expect(backupJson, contains('"app": "NFC Studio Pro"'));
+      final restored = BatchController();
+      await restored.init();
+      final count = restored.importQueueJson(backupJson);
+      expect(count, 5);
+      expect(restored.totalCount, 5);
     });
   });
 

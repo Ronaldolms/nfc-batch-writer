@@ -15,6 +15,17 @@ class WriterTab extends StatelessWidget {
   final BatchController controller;
   final VoidCallback onGoToQueue;
 
+  String _formatDuration(Duration d) {
+    final m = d.inMinutes;
+    final s = d.inSeconds % 60;
+    if (m >= 60) {
+      final h = m ~/ 60;
+      return '${h}h ${m % 60}m';
+    }
+    if (m > 0) return '${m}m ${s}s';
+    return '${s}s';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -36,7 +47,7 @@ class WriterTab extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        // Hardware & Mode banner
+        // Free iPhone NXP TagWriter shortcut banner on Web
         if (!controller.isNativeNfcPlatform && controller.items.isNotEmpty) ...[
           Card(
             color: theme.colorScheme.secondaryContainer,
@@ -86,6 +97,8 @@ class WriterTab extends StatelessWidget {
           ),
           const SizedBox(height: 12),
         ],
+
+        // Hardware & Mode banner
         Card(
           color: controller.simulationMode
               ? theme.colorScheme.tertiaryContainer
@@ -134,7 +147,7 @@ class WriterTab extends StatelessWidget {
         ),
         const SizedBox(height: 12),
 
-        // Progress card
+        // Progress + Telemetry card
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -167,6 +180,28 @@ class WriterTab extends StatelessWidget {
                     minHeight: 12,
                   ),
                 ),
+                if (controller.tagsPerMinute > 0) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Velocidade: ${controller.tagsPerMinute.toStringAsFixed(1)} tags/min',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (controller.estimatedRemaining != null)
+                        Text(
+                          'ETA restante: ${_formatDuration(controller.estimatedRemaining!)}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -217,7 +252,8 @@ class WriterTab extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${current.type.name} (${current.type.ndefFormat})',
+                    '${current.type.name} (${current.type.ndefFormat})'
+                    '${current.extraRecords.isNotEmpty ? ' • ${current.totalRecordCount} registros' : ''}',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -358,10 +394,19 @@ class WriterTab extends StatelessWidget {
         ],
         const SizedBox(height: 16),
 
-        // Options Card
+        // Production Options Card
         Card(
           child: Column(
             children: [
+              SwitchListTile(
+                title: const Text('Verificação pós-gravação (QA Byte-a-Byte)'),
+                subtitle: const Text(
+                  'Relê a tag imediatamente após gravar para garantir 100% de integridade.',
+                ),
+                value: controller.verifyAfterWrite,
+                onChanged: controller.setVerifyAfterWrite,
+              ),
+              const Divider(height: 1),
               SwitchListTile(
                 title: const Text('Evitar gravar a mesma tag 2× seguidas'),
                 subtitle: const Text(
@@ -369,6 +414,15 @@ class WriterTab extends StatelessWidget {
                 ),
                 value: controller.preventDuplicateUid,
                 onChanged: controller.setPreventDuplicateUid,
+              ),
+              const Divider(height: 1),
+              SwitchListTile(
+                title: const Text('Feedback tátil / vibração'),
+                subtitle: const Text(
+                  'Vibra ao gravar com sucesso ou alertar erro (ideal para produção contínua).',
+                ),
+                value: controller.hapticsEnabled,
+                onChanged: controller.setHapticsEnabled,
               ),
               const Divider(height: 1),
               SwitchListTile(
@@ -383,6 +437,41 @@ class WriterTab extends StatelessWidget {
                     ? controller.setSimulationMode
                     : null,
               ),
+              if (controller.simulationMode) ...[
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Chip simulado (capacidade máxima):',
+                        style: theme.textTheme.labelMedium,
+                      ),
+                      const SizedBox(height: 6),
+                      SegmentedButton<int>(
+                        segments: const [
+                          ButtonSegment(
+                            value: 137,
+                            label: Text('NTAG213 (137B)'),
+                          ),
+                          ButtonSegment(
+                            value: 504,
+                            label: Text('NTAG215 (504B)'),
+                          ),
+                          ButtonSegment(
+                            value: 872,
+                            label: Text('NTAG216 (872B)'),
+                          ),
+                        ],
+                        selected: {controller.simulatedChipBytes},
+                        onSelectionChanged: (s) =>
+                            controller.setSimulatedChipBytes(s.first),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const Divider(height: 1),
               ListTile(
                 title: Text(
@@ -457,7 +546,9 @@ class WriterTab extends StatelessWidget {
                 return ListTile(
                   dense: true,
                   leading: Icon(
-                    entry.isError ? Icons.warning_amber : Icons.check_circle_outline,
+                    entry.isError
+                        ? Icons.warning_amber
+                        : Icons.check_circle_outline,
                     size: 18,
                     color: entry.isError ? theme.colorScheme.error : Colors.green,
                   ),

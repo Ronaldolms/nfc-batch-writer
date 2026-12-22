@@ -141,6 +141,7 @@ class ReaderTab extends StatelessWidget {
           Builder(
             builder: (context) {
               final uidFmt = NfcChipCatalog.formatUid(result.uid);
+              final qaMatch = controller.findMatchingQueueItem(result);
               final pctLabel =
                   '${(result.usageRatio * 100).toStringAsFixed(0)}%';
               return Card(
@@ -149,6 +150,38 @@ class ReaderTab extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (qaMatch != null) ...[
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.green.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: Colors.green.withValues(alpha: 0.5),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.verified_rounded,
+                                color: Colors.green,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Auditoria QA OK: corresponde ao item #${qaMatch.index + 1} ("${qaMatch.item.label}") da sua Fila!',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       Row(
                         children: [
                           Text(
@@ -290,6 +323,18 @@ class ReaderTab extends StatelessWidget {
                             },
                             icon: const Icon(Icons.copy_all_rounded, size: 18),
                             label: const Text('Clonar 10× p/ Fila'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () => _copy(
+                              context,
+                              controller.buildTechnicalReport(result),
+                              'Relatório Técnico Completo',
+                            ),
+                            icon: const Icon(
+                              Icons.assignment_outlined,
+                              size: 18,
+                            ),
+                            label: const Text('Copiar Laudo Técnico'),
                           ),
                         ],
                       ),

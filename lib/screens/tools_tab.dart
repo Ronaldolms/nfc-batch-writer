@@ -192,6 +192,38 @@ class _ToolsTabState extends State<ToolsTab> {
         (int.tryParse(_totalProdCtrl.text.trim()) ?? 1000000).clamp(1, 10000000);
     final totalChunks = (total / chunkSize).ceil();
     final currentChunk = ((start - 1) ~/ chunkSize) + 1;
+    final fieldTemplates = <String, String>{
+      for (final spec in _factoryType.fields)
+        spec.key: _factoryFieldCtrls[spec.key]?.text ?? spec.defaultValue,
+    };
+    final samplePreviewCsv = CsvBatchService.generateIndustrialCsvChunk(
+      type: _factoryType,
+      labelTemplate: _labelTplCtrl.text.trim(),
+      fieldTemplates: fieldTemplates,
+      startNumber: start,
+      count: 3,
+      nxpTagWriterFormat: _factoryNxpFormat,
+      delimiter: _factoryDelimiter,
+    ).trim();
+    int factoryFirstBytes = 0;
+    try {
+      final firstResolved = fieldTemplates.map(
+        (k, v) => MapEntry(
+          k,
+          CsvBatchService.applyCounterTemplate(
+            v,
+            number: start,
+            index: 0,
+            sharedUuid: '550e8400-e29b-41d4-a716-446655440000',
+            sharedRand8: 'K8M4P9X2',
+          ),
+        ),
+      );
+      factoryFirstBytes =
+          NdefEncoder.encodeFields(_factoryType, firstResolved).byteLength;
+    } catch (_) {}
+    final estHoursOnePhone = (total / (20 * 60)).toStringAsFixed(1);
+    final estHoursFivePhones = (total / (20 * 60 * 5)).toStringAsFixed(1);
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -317,6 +349,7 @@ class _ToolsTabState extends State<ToolsTab> {
                       border: const OutlineInputBorder(),
                       isDense: true,
                     ),
+                    onChanged: (_) => setState(() {}),
                   ),
                   const SizedBox(height: 8),
                 ],
@@ -363,11 +396,37 @@ class _ToolsTabState extends State<ToolsTab> {
                     color: theme.colorScheme.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Text(
-                    'Progresso da produção: Bloco $currentChunk de $totalChunks • '
-                    'Gerando tags #$start até #${(start + chunkSize - 1).clamp(start, total)} '
-                    '(suporta {n:7}, {rand8}, {uuid}, {hex8}, {date}).',
-                    style: theme.textTheme.bodySmall,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Bloco $currentChunk de $totalChunks • Tags #$start até #${(start + chunkSize - 1).clamp(start, total)} '
+                        '• $factoryFirstBytes B (${NdefEncoder.recommendedTagChip(factoryFirstBytes)})',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Estimativa para $total tags (~20 tags/min): ~${estHoursOnePhone}h (1 aparelho) ou ~${estHoursFivePhones}h (5 aparelhos em paralelo).',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const Divider(height: 12),
+                      Text(
+                        'Prévia ao vivo (3 primeiras linhas do CSV):',
+                        style: theme.textTheme.labelSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      SelectableText(
+                        samplePreviewCsv,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -537,7 +596,37 @@ class _ToolsTabState extends State<ToolsTab> {
                   ),
                   onChanged: (_) => setState(() {}),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(
+                    'Ver Hex / ASCII Dump NDEF ao vivo ($sampleBytes B)',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: SelectableText(
+                        NdefEncoder.formatHexDump(
+                          sampleMsg.records.first.payload,
+                        ),
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
                 for (final chip in NfcChipCatalog.chips) ...[
                   Builder(
                     builder: (context) {

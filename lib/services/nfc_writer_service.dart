@@ -87,6 +87,7 @@ class NfcWriterService {
     required NdefMessage? Function() getNextMessage,
     required String Function() getPromptMessage,
     required bool Function() shouldLockReadOnly,
+    required bool Function() shouldVerifyAfterWrite,
     required bool Function() shouldPreventDuplicateUid,
     required String? Function() getLastWrittenUid,
     required int Function() getCooldownMs,
@@ -166,6 +167,20 @@ class NfcWriterService {
             );
           } else {
             await ndef.write(message: message);
+            if (shouldVerifyAfterWrite()) {
+              final readBack = await ndef.read();
+              if (readBack == null || !_messagesMatch(message, readBack)) {
+                onTagProcessed(
+                  TagWriteOutcome(
+                    success: false,
+                    tagUid: uid,
+                    errorMessage:
+                        'Falha na verificação pós-gravação: dados lidos diferem do esperado.',
+                  ),
+                );
+                return;
+              }
+            }
             if (shouldLockReadOnly()) {
               await ndef.writeLock();
             }
@@ -570,6 +585,18 @@ class NfcWriterService {
       return null;
     }
     return null;
+  }
+
+  static bool _messagesMatch(NdefMessage a, NdefMessage b) {
+    if (a.records.length != b.records.length) return false;
+    for (int i = 0; i < a.records.length; i++) {
+      final ra = a.records[i];
+      final rb = b.records[i];
+      if (ra.typeNameFormat != rb.typeNameFormat) return false;
+      if (!listEquals(ra.type, rb.type)) return false;
+      if (!listEquals(ra.payload, rb.payload)) return false;
+    }
+    return true;
   }
 
   static String _bytesToHex(Uint8List bytes) {
