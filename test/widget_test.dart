@@ -421,7 +421,8 @@ void main() {
       // JSON backup & restore into fresh clean storage
       final backupJson = controller.exportQueueJson();
       expect(backupJson, contains('"app": "NFC Studio Pro"'));
-      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.clear();
       final restored = BatchController();
       await restored.init();
       final count = restored.importQueueJson(backupJson);
