@@ -403,101 +403,132 @@ class _QuickWriteHomeTabState extends State<QuickWriteHomeTab> {
     final isSelectedFeatured = _featuredTypes.contains(_selectedType);
     final activeItem = ctrl.currentItem;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+    return Column(
       children: [
-        // === LIVE WRITING BANNER (only visible when actively waiting for a tag!) ===
-        if (ctrl.isSessionActive) ...[
-          Card(
-            elevation: 4,
-            color: theme.colorScheme.primaryContainer,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: theme.colorScheme.primary, width: 2),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.nfc_rounded,
-                        size: 32,
-                        color: theme.colorScheme.primary,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            children: [
+              // === LIVE WRITING OR ERROR BANNER ===
+              if (ctrl.isSessionActive) ...[
+                Card(
+                  elevation: 4,
+                  color: theme.colorScheme.primaryContainer,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(color: theme.colorScheme.primary, width: 2),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
                           children: [
-                            Text(
-                              ctrl.simulationMode
-                                  ? 'Pronto! Clique abaixo para simular encostar a tag'
-                                  : 'Encoste a tag NFC no celular agora!',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.bold,
-                              ),
+                            Icon(
+                              Icons.nfc_rounded,
+                              size: 32,
+                              color: theme.colorScheme.primary,
                             ),
-                            Text(
-                              activeItem != null
-                                  ? 'Gravando: ${activeItem.label} (${ctrl.writtenCount}/${ctrl.totalCount})'
-                                  : ctrl.statusBanner,
-                              style: theme.textTheme.bodySmall,
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Encoste a tag NFC no celular agora!',
+                                    style: theme.textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  Text(
+                                    activeItem != null
+                                        ? 'Gravando: ${activeItem.label} (${ctrl.writtenCount}/${ctrl.totalCount})'
+                                        : ctrl.statusBanner,
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  if (ctrl.simulationMode) ...[
-                    FilledButton.icon(
-                      onPressed: () => ctrl.simulateTagTap(),
-                      icon: const Icon(Icons.touch_app_rounded),
-                      label: const Text('Simular Encostar Tag NFC Agora'),
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
+                        const SizedBox(height: 12),
+                        if (ctrl.simulationMode) ...[
+                          FilledButton.icon(
+                            onPressed: () => ctrl.simulateTagTap(),
+                            icon: const Icon(Icons.touch_app_rounded),
+                            label: const Text('Simular Encostar Tag NFC Agora'),
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        Row(
+                          children: [
+                            if (ctrl.writtenCount > 0) ...[
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: ctrl.undoLastWritten,
+                                  icon: const Icon(Icons.undo_rounded, size: 18),
+                                  label: const Text('Desfazer'),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: ctrl.skipCurrentItem,
+                                icon:
+                                    const Icon(Icons.skip_next_rounded, size: 18),
+                                label: const Text('Pular'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: FilledButton.tonalIcon(
+                                onPressed: ctrl.stopBatchWriting,
+                                icon: const Icon(Icons.stop_rounded, size: 18),
+                                label: const Text('Parar'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 8),
-                  ],
-                  Row(
-                    children: [
-                      if (ctrl.writtenCount > 0) ...[
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: ctrl.undoLastWritten,
-                            icon: const Icon(Icons.undo_rounded, size: 18),
-                            label: const Text('Desfazer'),
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ] else if (ctrl.statusBanner.contains('não libera') ||
+                  ctrl.statusBanner.startsWith('Erro')) ...[
+                Card(
+                  color: theme.colorScheme.errorContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          ctrl.statusBanner,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onErrorContainer,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(height: 8),
+                        FilledButton.tonalIcon(
+                          onPressed: _exportCurrentForNxpIphone,
+                          icon: const Icon(Icons.phone_iphone_rounded, size: 18),
+                          label: const Text(
+                            'Baixar CSV para Gravar no iPhone (NXP TagWriter)',
+                          ),
+                        ),
                       ],
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: ctrl.skipCurrentItem,
-                          icon: const Icon(Icons.skip_next_rounded, size: 18),
-                          label: const Text('Pular'),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: FilledButton.tonalIcon(
-                          onPressed: ctrl.stopBatchWriting,
-                          icon: const Icon(Icons.stop_rounded, size: 18),
-                          label: const Text('Parar'),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-        ],
+                ),
+                const SizedBox(height: 12),
+              ],
 
         // === STEP 1: PICK WHAT TO WRITE ===
         Row(
@@ -717,68 +748,10 @@ class _QuickWriteHomeTabState extends State<QuickWriteHomeTab> {
             ),
           ),
         ),
-        const SizedBox(height: 18),
-
-        // === STEP 3: BIG OBVIOUS WRITE BUTTON ===
-        Row(
-          children: [
-            CircleAvatar(
-              radius: 13,
-              backgroundColor: theme.colorScheme.primary,
-              child: Text(
-                '3',
-                style: TextStyle(
-                  color: theme.colorScheme.onPrimary,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              'Encoste a tag para gravar',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        FilledButton.icon(
-          onPressed: _startWriteNow,
-          icon: const Icon(Icons.nfc_rounded, size: 28),
-          label: Text(
-            _quantityMode == _WriteQuantityMode.single
-                ? 'ENCOSTAR TAG E GRAVAR'
-                : 'GRAVAR ${_countCtrl.text.trim()} TAGS EM SEQUÊNCIA',
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          style: FilledButton.styleFrom(
-            padding: const EdgeInsets.symmetric(vertical: 18),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-          ),
-        ),
-
-        // Direct iPhone free export button when running on Web
-        if (!ctrl.isNativeNfcPlatform) ...[
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: _exportCurrentForNxpIphone,
-            icon: const Icon(Icons.phone_iphone_rounded),
-            label: const Text(
-              'Gravar grátis no iPhone (Baixar CSV p/ NXP TagWriter)',
-            ),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-            ),
-          ),
-        ],
+        const SizedBox(height: 12),
 
         // Continue existing queue shortcut if there are pending items
         if (!ctrl.isSessionActive && ctrl.pendingCount > 0) ...[
-          const SizedBox(height: 12),
           Card(
             color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.5),
             child: ListTile(
@@ -807,9 +780,8 @@ class _QuickWriteHomeTabState extends State<QuickWriteHomeTab> {
               ),
             ),
           ),
+          const SizedBox(height: 12),
         ],
-
-        const SizedBox(height: 14),
 
         // === ADVANCED OPTIONS (collapsed by default to keep screen ultra-clean!) ===
         Card(
@@ -863,6 +835,12 @@ class _QuickWriteHomeTabState extends State<QuickWriteHomeTab> {
               ),
               SwitchListTile(
                 dense: true,
+                title: const Text('Modo Simulação (apenas testes sem chip NFC)'),
+                value: ctrl.simulationMode,
+                onChanged: ctrl.setSimulationMode,
+              ),
+              SwitchListTile(
+                dense: true,
                 title: Text(
                   'Bloquear tag (Somente Leitura — irreversível)',
                   style: TextStyle(color: theme.colorScheme.error),
@@ -907,6 +885,59 @@ class _QuickWriteHomeTabState extends State<QuickWriteHomeTab> {
                   ),
                 ),
             ],
+          ),
+        ),
+            ],
+          ),
+        ),
+
+        // === STEP 3: ALWAYS-VISIBLE PINNED BOTTOM WRITE BAR ===
+        Material(
+          elevation: 6,
+          color: theme.colorScheme.surface,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _startWriteNow,
+                    icon: const Icon(Icons.nfc_rounded, size: 26),
+                    label: Text(
+                      _quantityMode == _WriteQuantityMode.single
+                          ? 'ENCOSTAR TAG E GRAVAR'
+                          : 'GRAVAR ${_countCtrl.text.trim()} TAGS EM SEQUÊNCIA',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                  if (!ctrl.hasRealNfcAccess) ...[
+                    const SizedBox(height: 6),
+                    TextButton.icon(
+                      onPressed: _exportCurrentForNxpIphone,
+                      icon: const Icon(Icons.phone_iphone_rounded, size: 17),
+                      label: const Text(
+                        'Gravar grátis no iPhone via NFC TagWriter (.csv)',
+                      ),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ],

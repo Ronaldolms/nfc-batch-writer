@@ -13,6 +13,7 @@ import '../services/csv_batch_service.dart';
 import '../services/ndef_encoder.dart';
 import '../services/nfc_writer_service.dart';
 import '../services/poker_nfc_engine.dart';
+import '../services/web_nfc_bridge.dart';
 
 class BatchLogEntry {
   const BatchLogEntry({
@@ -111,6 +112,8 @@ class BatchController extends ChangeNotifier {
   bool get isAuditModeActive => _isAuditModeActive;
   String? get readerError => _readerError;
   bool get isNativeNfcPlatform => _nfcService.isNativeNfcPlatform;
+  bool get isWebNfcSupported => WebNfcBridge.isSupported;
+  bool get hasRealNfcAccess => isNativeNfcPlatform || isWebNfcSupported;
   NfcUtilityMode? get activeUtilityMode => _activeUtilityMode;
   int get utilityProcessedCount => _utilityProcessedCount;
   String get utilityStatus => _utilityStatus;
@@ -196,9 +199,8 @@ class BatchController extends ChangeNotifier {
 
   Future<void> init() async {
     _nfcAvailability = await _nfcService.checkAvailability();
-    if (_nfcAvailability != NfcAvailability.enabled) {
-      _simulationMode = !_nfcService.isNativeNfcPlatform;
-    }
+    // Never auto-enable simulation mode; real NFC hardware is always preferred.
+    _simulationMode = false;
     await _loadFromStorage();
     notifyListeners();
   }
@@ -547,8 +549,32 @@ class BatchController extends ChangeNotifier {
 
   Future<void> startPokerLiveScan() async {
     if (_isPokerScanning) return;
-    if (_simulationMode || !_nfcService.isNativeNfcPlatform) {
+    if (_simulationMode) {
       simulatePokerCardScan();
+      return;
+    }
+    if (!_nfcService.isNativeNfcPlatform && WebNfcBridge.isSupported) {
+      _isPokerScanning = true;
+      _pokerBanner = 'Web NFC ativo — encoste uma carta ou ficha NFC física...';
+      notifyListeners();
+      try {
+        final result = await WebNfcBridge.readSingleTag();
+        _recordInspection(result);
+        if (result.records.isNotEmpty) {
+          processPokerPayload(result.records.first.content, uid: result.uid);
+        }
+      } catch (e) {
+        _pokerBanner = 'Erro ao ler tag Poker: $e';
+      } finally {
+        _isPokerScanning = false;
+        notifyListeners();
+      }
+      return;
+    }
+    if (!_nfcService.isNativeNfcPlatform) {
+      _pokerBanner =
+          'Leitura NFC real requer Chrome no Android ou o app instalado (.apk Android / .ipa iOS).';
+      notifyListeners();
       return;
     }
     _isPokerScanning = true;
@@ -796,10 +822,30 @@ class BatchController extends ChangeNotifier {
     _sessionWrittenCount = 0;
     _lastWrittenUid = null;
 
-    if (_simulationMode || !_nfcService.isNativeNfcPlatform) {
+    if (_simulationMode) {
       _statusBanner =
-          'Modo Simulação ativo — clique em "Simular Encostar Tag" para gravar "${first.label}".';
-      _addLog('Sessão de gravação em lote iniciada (Simulação).');
+          'Modo Simulação (manual) — clique em "Simular Encostar Tag" para gravar "${first.label}".';
+      _addLog('Sessão de gravação em lote iniciada (Simulação manual).');
+      notifyListeners();
+      return;
+    }
+
+    // Real Web NFC hardware write (Chrome on Android over HTTPS)
+    if (!_nfcService.isNativeNfcPlatform && WebNfcBridge.isSupported) {
+      _statusBanner =
+          'Web NFC real ativo! Encoste a tag física para gravar "${first.label}"...';
+      _addLog('Sessão Web NFC real iniciada.');
+      notifyListeners();
+      _runWebNfcBatchLoop();
+      return;
+    }
+
+    if (!_nfcService.isNativeNfcPlatform) {
+      _isSessionActive = false;
+      _revertWritingToPending();
+      _statusBanner =
+          'Este navegador (Mac ou Safari iPhone) não libera a antena NFC para sites. Para gravar de verdade: instale o APK no Android, abra este link no Chrome Android ou baixe o CSV para NFC TagWriter no iPhone.';
+      _addLog(_statusBanner, isError: true);
       notifyListeners();
       return;
     }
@@ -839,6 +885,46 @@ class BatchController extends ChangeNotifier {
     _statusBanner = 'Sessão pausada. Você pode retomar de onde parou.';
     _addLog('Sessão de gravação pausada.');
     notifyListeners();
+  }
+
+  Future<void> _runWebNfcBatchLoop() async {
+    while (_isSessionActive) {
+      final item = currentItem;
+      if (item == null) {
+        _isSessionActive = false;
+        _statusBanner = 'Lote concluído com sucesso! ($writtenCount/$totalCount)';
+        notifyListeners();
+        return;
+      }
+
+      _statusBanner =
+          'Encoste a tag física no celular para gravar "${item.label}" (${currentIndex + 1}/$totalCount)...';
+      notifyListeners();
+
+      try {
+        final msg = NdefEncoder.encodeItem(item);
+        final outcome = await WebNfcBridge.writeMessage(msg);
+        if (!_isSessionActive) return;
+        _handleTagOutcome(outcome);
+        if (!outcome.success) {
+          _isSessionActive = false;
+          _revertWritingToPending();
+          notifyListeners();
+          return;
+        }
+        if (currentItem != null) {
+          await Future<void>.delayed(Duration(milliseconds: _cooldownMs));
+        }
+      } catch (e) {
+        _handleTagOutcome(
+          TagWriteOutcome(success: false, errorMessage: 'Erro Web NFC: $e'),
+        );
+        _isSessionActive = false;
+        _revertWritingToPending();
+        notifyListeners();
+        return;
+      }
+    }
   }
 
   /// Simulates tapping a physical NFC tag during Simulation Mode.
@@ -919,7 +1005,7 @@ class BatchController extends ChangeNotifier {
     if (_isReadingTag) return;
     _readerError = null;
 
-    if (_simulationMode || !_nfcService.isNativeNfcPlatform) {
+    if (_simulationMode) {
       final lastWritten = _items.lastWhere(
         (i) => i.status == BatchItemStatus.written,
         orElse: () => _items.isNotEmpty
@@ -956,6 +1042,30 @@ class BatchController extends ChangeNotifier {
         isSimulated: true,
       );
       _recordInspection(inspected);
+      notifyListeners();
+      return;
+    }
+
+    if (!_nfcService.isNativeNfcPlatform && WebNfcBridge.isSupported) {
+      _isReadingTag = true;
+      notifyListeners();
+      try {
+        final result = await WebNfcBridge.readSingleTag();
+        _isReadingTag = false;
+        _recordInspection(result);
+        _triggerHaptic(isError: false);
+        _readerError = null;
+      } catch (e) {
+        _isReadingTag = false;
+        _readerError = 'Erro na leitura Web NFC: $e';
+      }
+      notifyListeners();
+      return;
+    }
+
+    if (!_nfcService.isNativeNfcPlatform) {
+      _readerError =
+          'Este navegador (Mac ou Safari iPhone) não libera o chip NFC para sites. Para ler tags reais: abra no Chrome do Android, instale o APK Android ou use o app nativo iOS.';
       notifyListeners();
       return;
     }
