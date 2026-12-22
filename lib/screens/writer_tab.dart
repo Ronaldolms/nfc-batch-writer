@@ -3,6 +3,7 @@ import 'package:nfc_manager/nfc_manager.dart';
 
 import '../services/ndef_encoder.dart';
 import '../state/batch_controller.dart';
+import '../widgets/nxp_export_dialog.dart';
 
 class WriterTab extends StatelessWidget {
   const WriterTab({
@@ -36,6 +37,55 @@ class WriterTab extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       children: [
         // Hardware & Mode banner
+        if (!controller.isNativeNfcPlatform && controller.items.isNotEmpty) ...[
+          Card(
+            color: theme.colorScheme.secondaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.phone_iphone_rounded, size: 26),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Gravar grátis no iPhone (sem pagar Apple/NFC Tools)',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Baixe o CSV já formatado e importe no app gratuito "NFC TagWriter by NXP" (Write from CSV).',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => NxpExportDialog(items: controller.items),
+                    ),
+                    icon: const Icon(Icons.download_rounded),
+                    label: Text(
+                      'Exportar ${controller.totalCount} tag(s) para NXP TagWriter (iPhone)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         Card(
           color: controller.simulationMode
               ? theme.colorScheme.tertiaryContainer

@@ -17,6 +17,19 @@ App para gravação de **múltiplas tags NFC em sequência** com conteúdos dife
 
 ---
 
+## Usar 100% GRÁTIS no iPhone (Web + NXP TagWriter)
+
+Você **não precisa pagar US$ 99/ano da Apple Developer nem NFC Tools Pro** para gravar lotes de tags NFC no iPhone:
+
+1. Instale o app gratuito **NFC TagWriter by NXP** na App Store do seu iPhone.
+2. Abra a versão Web publicada deste app no Safari do iPhone (ou no Mac):
+   **https://ronaldolms.github.io/nfc-batch-writer/**
+3. Escolha o tipo de conteúdo na tabela de 18 tipos, gere sua sequência automática (`{n}`, `{n:3}`) ou importe sua lista.
+4. Na aba **Fila** (ou **Gravar**), toque em **NXP TagWriter (iPhone) → Baixar arquivo `.csv`** e salve em *Arquivos → Downloads*.
+5. Abra o **NFC TagWriter by NXP → Write tags → Write from CSV**, selecione o arquivo baixado e aproxime suas tags uma atrás da outra!
+
+---
+
 ## Como rodar a interface agora neste Mac (Chrome)
 
 ```bash

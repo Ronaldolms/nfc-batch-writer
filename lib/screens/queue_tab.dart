@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/nfc_batch_item.dart';
+import '../services/file_downloader.dart';
 import '../services/ndef_encoder.dart';
 import '../state/batch_controller.dart';
 import '../widgets/content_editor_sheet.dart';
 import '../widgets/csv_import_dialog.dart';
+import '../widgets/nxp_export_dialog.dart';
 
 class QueueTab extends StatelessWidget {
   const QueueTab({
@@ -50,6 +52,13 @@ class QueueTab extends StatelessWidget {
     );
   }
 
+  Future<void> _exportNxpCsv(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => NxpExportDialog(items: controller.items),
+    );
+  }
+
   Future<void> _exportCsv(BuildContext context) async {
     final csv = controller.exportQueueCsv();
     await Clipboard.setData(ClipboardData(text: csv));
@@ -71,6 +80,23 @@ class QueueTab extends StatelessWidget {
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Fechar'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              final downloaded = downloadTextFile(
+                filename: 'nfc_batch_fila.csv',
+                content: csv,
+              );
+              if (downloaded && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Arquivo "nfc_batch_fila.csv" baixado!'),
+                  ),
+                );
+              }
+            },
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: const Text('Baixar .csv'),
           ),
         ],
       ),
@@ -144,6 +170,12 @@ class QueueTab extends StatelessWidget {
                     icon: const Icon(Icons.upload_file, size: 18),
                     label: const Text('Importar CSV'),
                   ),
+                  if (items.isNotEmpty)
+                    FilledButton.tonalIcon(
+                      onPressed: () => _exportNxpCsv(context),
+                      icon: const Icon(Icons.phone_iphone_rounded, size: 18),
+                      label: const Text('NXP TagWriter (iPhone)'),
+                    ),
                   if (items.isNotEmpty)
                     OutlinedButton.icon(
                       onPressed: () => _exportCsv(context),

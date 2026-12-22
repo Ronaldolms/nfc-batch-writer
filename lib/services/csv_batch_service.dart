@@ -2,6 +2,19 @@ import 'package:csv/csv.dart';
 
 import '../models/nfc_batch_item.dart';
 import '../models/nfc_content_type.dart';
+import 'ndef_encoder.dart';
+
+class NxpCsvExportResult {
+  const NxpCsvExportResult({
+    required this.csvContent,
+    required this.exportedCount,
+    required this.fallbackTextLabels,
+  });
+
+  final String csvContent;
+  final int exportedCount;
+  final List<String> fallbackTextLabels;
+}
 
 class CsvBatchService {
   static const String sampleCsv = '''tipo,titulo,valor1,valor2,valor3
@@ -223,5 +236,83 @@ vcard,João Silva,João Silva,+5511988887777,joao@empresa.com
     }
 
     return const ListToCsvConverter(eol: '\n').convert(rows);
+  }
+
+  /// Exports the queue in the exact headerless CSV format accepted by
+  /// **NFC TagWriter by NXP** ("Write tags -> Write from CSV") on iPhone/Android.
+  static NxpCsvExportResult exportToNxpTagWriterCsv(
+    List<NfcBatchItem> items, {
+    String delimiter = ',',
+  }) {
+    final rows = <List<String>>[];
+    final fallbackLabels = <String>[];
+
+    for (final item in items) {
+      switch (item.type) {
+        case NfcContentType.url:
+        case NfcContentType.whatsapp:
+        case NfcContentType.phone:
+        case NfcContentType.sms:
+        case NfcContentType.email:
+        case NfcContentType.location:
+        case NfcContentType.social:
+        case NfcContentType.iosShortcut:
+        case NfcContentType.facetime:
+        case NfcContentType.deepLink:
+          final uri = NdefEncoder.previewText(item.type, item.fields).trim();
+          rows.add(['LINK', uri]);
+
+        case NfcContentType.text:
+          final text = (item.fields['text'] ?? '')
+              .replaceAll('\r\n', ' ')
+              .replaceAll('\n', ' ')
+              .trim();
+          final lang = (item.fields['lang']?.trim().isNotEmpty ?? false)
+              ? item.fields['lang']!.trim()
+              : 'pt';
+          rows.add(['TEXT_RECORD', text, lang]);
+
+        case NfcContentType.pix:
+          final payload = (item.fields['payload'] ?? '')
+              .replaceAll('\r\n', '')
+              .replaceAll('\n', '')
+              .trim();
+          rows.add(['TEXT_RECORD', payload, 'pt']);
+
+        case NfcContentType.wifi:
+          final ssid = (item.fields['ssid'] ?? '').trim();
+          final password = item.fields['password'] ?? '';
+          final auth = item.fields['auth'] ?? 'WPA2-Personal';
+          final authCode = switch (auth) {
+            'Aberta' => 'nopass',
+            'WEP' => 'WEP',
+            _ => 'WPA',
+          };
+          rows.add(['WIFI:T:$authCode;S:$ssid;P:$password;;']);
+
+        case NfcContentType.vcard:
+        case NfcContentType.bluetooth:
+        case NfcContentType.androidApp:
+        case NfcContentType.mime:
+        case NfcContentType.externalRecord:
+          final compact = NdefEncoder.previewText(item.type, item.fields)
+              .replaceAll('\r\n', ' | ')
+              .replaceAll('\n', ' | ')
+              .trim();
+          rows.add(['TEXT_RECORD', compact, 'pt']);
+          fallbackLabels.add('${item.label} (${item.type.name})');
+      }
+    }
+
+    final csvContent = ListToCsvConverter(
+      fieldDelimiter: delimiter,
+      eol: '\n',
+    ).convert(rows);
+
+    return NxpCsvExportResult(
+      csvContent: csvContent,
+      exportedCount: rows.length,
+      fallbackTextLabels: fallbackLabels,
+    );
   }
 }

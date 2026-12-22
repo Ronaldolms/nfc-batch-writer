@@ -145,6 +145,28 @@ void main() {
       expect(exported, contains('tipo,titulo'));
       expect(exported, contains('Mesa 01'));
     });
+
+    test('exporta CSV sem cabeçalho no formato NXP TagWriter (iPhone)', () {
+      final items = CsvBatchService.parseCsvOrLines(CsvBatchService.sampleCsv);
+      final nxp = CsvBatchService.exportToNxpTagWriterCsv(items);
+
+      expect(nxp.exportedCount, 6);
+      final lines = nxp.csvContent.trim().split('\n');
+      expect(lines.length, 6);
+      // Sem cabeçalho
+      expect(lines[0], 'LINK,https://meusite.com/cardapio/mesa-01');
+      expect(lines[2], startsWith('LINK,https://wa.me/5511999999999?text='));
+      expect(lines[3], 'WIFI:T:WPA;S:Loja_Clientes;P:Senha2026;;');
+      expect(lines[4], 'TEXT_RECORD,PAT-001,pt');
+      // vCard usa fallback para texto e reporta aviso
+      expect(nxp.fallbackTextLabels.length, 1);
+
+      final semi = CsvBatchService.exportToNxpTagWriterCsv(
+        items.take(2).toList(),
+        delimiter: ';',
+      );
+      expect(semi.csvContent, contains('LINK;https://meusite.com/cardapio/mesa-01'));
+    });
   });
 
   group('BatchController', () {
