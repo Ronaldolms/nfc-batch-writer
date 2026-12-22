@@ -1,0 +1,427 @@
+import 'package:flutter/material.dart';
+import 'package:nfc_manager/nfc_manager.dart';
+
+import '../services/ndef_encoder.dart';
+import '../state/batch_controller.dart';
+
+class WriterTab extends StatelessWidget {
+  const WriterTab({
+    super.key,
+    required this.controller,
+    required this.onGoToQueue,
+  });
+
+  final BatchController controller;
+  final VoidCallback onGoToQueue;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final current = controller.currentItem;
+    final next = controller.nextPendingAfterCurrent;
+    final currentIdx = controller.currentIndex;
+
+    int currentBytes = 0;
+    String currentPreview = '';
+    if (current != null) {
+      try {
+        currentBytes = NdefEncoder.encodeItem(current).byteLength;
+        currentPreview = NdefEncoder.previewText(current.type, current.fields);
+      } catch (e) {
+        currentPreview = 'Erro no conteúdo: $e';
+      }
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        // Hardware & Mode banner
+        Card(
+          color: controller.simulationMode
+              ? theme.colorScheme.tertiaryContainer
+              : controller.nfcAvailability == NfcAvailability.enabled
+                  ? theme.colorScheme.primaryContainer
+                  : theme.colorScheme.errorContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                Icon(
+                  controller.simulationMode
+                      ? Icons.science_rounded
+                      : controller.nfcAvailability == NfcAvailability.enabled
+                          ? Icons.nfc_rounded
+                          : Icons.portable_wifi_off_rounded,
+                  size: 28,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        controller.simulationMode
+                            ? 'Modo Simulação Ativo'
+                            : controller.nfcAvailability ==
+                                    NfcAvailability.enabled
+                                ? 'Chip NFC Pronto (iOS/Android)'
+                                : 'NFC indisponível ou desativado',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        controller.statusBanner,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Progress card
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Progresso do Lote',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      '${controller.writtenCount} / ${controller.totalCount} gravadas',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: LinearProgressIndicator(
+                    value: controller.progress,
+                    minHeight: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Active / Current tag card
+        if (current != null)
+          Card(
+            elevation: controller.isSessionActive ? 4 : 1,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(
+                color: controller.isSessionActive
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.outlineVariant,
+                width: controller.isSessionActive ? 2 : 1,
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Chip(
+                        avatar: Icon(current.type.icon, size: 16),
+                        label: Text(
+                          'TAG ATUAL #${currentIdx + 1} de ${controller.totalCount}',
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        '$currentBytes B • ${NdefEncoder.recommendedTagChip(currentBytes)}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    current.label,
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${current.type.name} (${current.type.ndefFormat})',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: SelectableText(
+                      currentPreview,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                  if (next != null) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        const Icon(Icons.arrow_forward, size: 16),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Próxima na fila: ${next.label} (${next.summary})',
+                            style: theme.textTheme.bodySmall,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          )
+        else
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  Icon(
+                    controller.totalCount > 0
+                        ? Icons.celebration_rounded
+                        : Icons.inbox_rounded,
+                    size: 54,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    controller.totalCount > 0
+                        ? 'Todas as tags foram gravadas!'
+                        : 'Nenhuma tag na fila',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 10,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: onGoToQueue,
+                        icon: const Icon(Icons.list),
+                        label: const Text('Ver Fila'),
+                      ),
+                      if (controller.totalCount > 0)
+                        FilledButton.tonalIcon(
+                          onPressed: controller.resetAllStatuses,
+                          icon: const Icon(Icons.replay),
+                          label: const Text('Regravar Tudo'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        const SizedBox(height: 14),
+
+        // Main action buttons
+        if (!controller.isSessionActive)
+          FilledButton.icon(
+            onPressed: current == null ? null : controller.startBatchWriting,
+            icon: const Icon(Icons.play_arrow_rounded, size: 26),
+            label: Text(
+              controller.writtenCount > 0 && current != null
+                  ? 'Continuar Gravação em Lote'
+                  : 'Iniciar Gravação em Lote',
+              style: const TextStyle(fontSize: 16),
+            ),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+            ),
+          )
+        else ...[
+          if (controller.simulationMode) ...[
+            FilledButton.icon(
+              onPressed: () => controller.simulateTagTap(),
+              icon: const Icon(Icons.touch_app_rounded),
+              label: const Text('Simular Encostar Nova Tag NFC'),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+              ),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => controller.simulateTagTap(forceDuplicate: true),
+              icon: const Icon(Icons.warning_amber_rounded),
+              label: const Text('Simular Mesma Tag Repetida (Testar Proteção)'),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: controller.skipCurrentItem,
+                  icon: const Icon(Icons.skip_next_rounded),
+                  label: const Text('Pular Atual'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: controller.stopBatchWriting,
+                  icon: const Icon(Icons.stop_rounded),
+                  label: const Text('Pausar Sessão'),
+                ),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 16),
+
+        // Options Card
+        Card(
+          child: Column(
+            children: [
+              SwitchListTile(
+                title: const Text('Evitar gravar a mesma tag 2× seguidas'),
+                subtitle: const Text(
+                  'Bloqueia a gravação se detectar o mesmo UID imediatamente após gravar.',
+                ),
+                value: controller.preventDuplicateUid,
+                onChanged: controller.setPreventDuplicateUid,
+              ),
+              const Divider(height: 1),
+              SwitchListTile(
+                title: const Text('Modo Simulação (testar sem chip NFC)'),
+                subtitle: Text(
+                  controller.isNativeNfcPlatform
+                      ? 'Útil para validar sua sequência antes de gravar nas tags físicas.'
+                      : 'Ativado automaticamente na Web/Mac para testar toda a interface.',
+                ),
+                value: controller.simulationMode,
+                onChanged: controller.isNativeNfcPlatform
+                    ? controller.setSimulationMode
+                    : null,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                title: Text(
+                  'Pausa entre tags: ${(controller.cooldownMs / 1000).toStringAsFixed(1)}s',
+                ),
+                subtitle: Slider(
+                  value: controller.cooldownMs.toDouble(),
+                  min: 500,
+                  max: 4000,
+                  divisions: 7,
+                  label: '${(controller.cooldownMs / 1000).toStringAsFixed(1)}s',
+                  onChanged: (v) => controller.setCooldownMs(v.round()),
+                ),
+              ),
+              const Divider(height: 1),
+              SwitchListTile(
+                title: const Text('Bloquear tag (Somente Leitura)'),
+                subtitle: Text(
+                  'ATENÇÃO: Ação irreversível! A tag nunca mais poderá ser regravada.',
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+                value: controller.lockReadOnly,
+                onChanged: (val) async {
+                  if (!val) {
+                    controller.setLockReadOnly(false);
+                    return;
+                  }
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    builder: (_) => AlertDialog(
+                      title: const Text('Ativar Bloqueio Permanente?'),
+                      content: const Text(
+                        'Tags bloqueadas como somente leitura NÃO podem ser apagadas nem regravadas no futuro. Tem certeza?',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(false),
+                          child: const Text('Cancelar'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.of(context).pop(true),
+                          child: const Text('Sim, ativar'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirmed == true) {
+                    controller.setLockReadOnly(true);
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Recent Log
+        if (controller.logs.isNotEmpty) ...[
+          Text(
+            'Histórico da Sessão',
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Card(
+            child: Column(
+              children: controller.logs.take(15).map((entry) {
+                final hh = entry.timestamp.hour.toString().padLeft(2, '0');
+                final mm = entry.timestamp.minute.toString().padLeft(2, '0');
+                final ss = entry.timestamp.second.toString().padLeft(2, '0');
+                return ListTile(
+                  dense: true,
+                  leading: Icon(
+                    entry.isError ? Icons.warning_amber : Icons.check_circle_outline,
+                    size: 18,
+                    color: entry.isError ? theme.colorScheme.error : Colors.green,
+                  ),
+                  title: Text(entry.message, style: theme.textTheme.bodySmall),
+                  trailing: Text(
+                    '$hh:$mm:$ss',
+                    style: theme.textTheme.labelSmall,
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
