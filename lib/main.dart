@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'screens/catalog_tab.dart';
 import 'screens/queue_tab.dart';
 import 'screens/reader_tab.dart';
+import 'screens/tools_tab.dart';
 import 'screens/writer_tab.dart';
 import 'state/batch_controller.dart';
 
@@ -36,7 +37,7 @@ class _NfcBatchWriterAppState extends State<NfcBatchWriterApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'NFC Batch Writer',
+      title: 'NFC Studio Pro — Batch Writer',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
@@ -76,11 +77,12 @@ class _HomeShellState extends State<_HomeShell> {
       animation: widget.controller,
       builder: (context, _) {
         final pending = widget.controller.pendingCount;
-        final titles = const [
-          'Tabela de Conteúdos NFC',
+        const titles = [
+          'NFC Studio Pro — Catálogo',
           'Fila Sequencial (Lote)',
           'Gravar Lote NFC',
-          'Ler & Conferir Tag',
+          'Analisar & Auditar Tag',
+          'Ferramentas Pro & 1M Tags',
         ];
 
         return Scaffold(
@@ -104,6 +106,7 @@ class _HomeShellState extends State<_HomeShell> {
               CatalogTab(
                 controller: widget.controller,
                 onAddedToQueue: () => setState(() => _tabIndex = 1),
+                onGoToTools: () => setState(() => _tabIndex = 4),
               ),
               QueueTab(
                 controller: widget.controller,
@@ -114,7 +117,15 @@ class _HomeShellState extends State<_HomeShell> {
                 controller: widget.controller,
                 onGoToQueue: () => setState(() => _tabIndex = 1),
               ),
-              ReaderTab(controller: widget.controller),
+              ReaderTab(
+                controller: widget.controller,
+                onClonedToQueue: () => setState(() => _tabIndex = 1),
+              ),
+              ToolsTab(
+                controller: widget.controller,
+                onGoToReader: () => setState(() => _tabIndex = 3),
+                onGoToQueue: () => setState(() => _tabIndex = 1),
+              ),
             ],
           ),
           bottomNavigationBar: NavigationBar(
@@ -122,9 +133,9 @@ class _HomeShellState extends State<_HomeShell> {
             onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
             destinations: [
               const NavigationDestination(
-                icon: Icon(Icons.table_rows_outlined),
-                selectedIcon: Icon(Icons.table_rows),
-                label: 'Tabela',
+                icon: Icon(Icons.apps_outlined),
+                selectedIcon: Icon(Icons.apps_rounded),
+                label: 'Catálogo',
               ),
               NavigationDestination(
                 icon: Badge(
@@ -150,7 +161,12 @@ class _HomeShellState extends State<_HomeShell> {
               const NavigationDestination(
                 icon: Icon(Icons.document_scanner_outlined),
                 selectedIcon: Icon(Icons.document_scanner),
-                label: 'Ler',
+                label: 'Analisar',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.build_circle_outlined),
+                selectedIcon: Icon(Icons.build_circle_rounded),
+                label: 'Pro / 1M',
               ),
             ],
           ),

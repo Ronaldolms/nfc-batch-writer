@@ -1,19 +1,21 @@
-# NFC Batch Writer (Flutter — iOS, Android e Web)
+# NFC Studio Pro — Batch Writer (iOS, Android e Web)
 
-App para gravação de **múltiplas tags NFC em sequência** com conteúdos diferentes (lista, CSV ou contador automático `{n}` / `{n:3}`) e **tabela completa de 18 tipos NDEF**.
+Suíte profissional completa para **escrever, ler, analisar, clonar, apagar, travar e auditar tags NFC em massa** — preparada para desde 1 tag até operações industriais de **1.000.000+ tags**.
 
 ## Funcionalidades
-- **Tabela de Escolha de Conteúdo (18 tipos NDEF):** URL, Texto, WhatsApp, Telefone, SMS, E-mail, Contato vCard 3.0, Rede Wi-Fi (WSC/WPS), Localização GPS, Redes Sociais, Pix, Atalho do iPhone (`shortcuts://`), FaceTime, Deep Link, Bluetooth OOB, App Android (AAR), MIME/JSON e Registro Externo.
-- **Criação em Lote:**
-  - **1 Tag**
-  - **Sequência Automática (`{n}`, `{n:3}`):** ex.: `https://meusite.com/mesa-{n:3}` gera `mesa-001` até `mesa-050`.
-  - **Repetir N×:** grava o mesmo conteúdo em várias tags seguidas.
-  - **Importação / Exportação CSV:** importe `.csv`/`.txt` ou cole linhas diretamente; exporte o log final com status e UID de cada tag.
-- **Gravação Contínua (iOS e Android):**
-  - No **iPhone (CoreNFC)**, mantém a sessão aberta com `invalidateAfterFirstRead: false` e `restartPolling()` para gravar várias tags seguidas, retomando automaticamente caso o limite de 60s da Apple expire.
-  - Proteção contra gravar a mesma tag 2× seguidas (comparação por UID) + pausa configurável entre tags + cálculo de bytes (NTAG213/215/216).
-  - **Modo Simulação** integrado para testar todo o fluxo no navegador Chrome no Mac.
-- **Leitor / Inspetor NFC:** confira UID, capacidade, bloqueio e registros NDEF gravados.
+- **Catálogo com 32 Aplicações NFC + Modelos Prontos (1 Clique):**
+  - *Web & Social:* URL, Redes Sociais (9 plataformas), Smart Poster composto (`Sp`), Música/Podcast.
+  - *Negócios & Marketing:* Avaliação Google 5★, Cardápio Digital/Mesa, Link com UTM, Cupom/Sorteio, Pix, Crypto (BTC/ETH/SOL).
+  - *Texto & Dados:* Texto UTF-8, Evento de Calendário (iCal), Ficha Médica/Emergência (ICE).
+  - *Comunicação:* WhatsApp, Telefone, SMS, E-mail, Contato vCard 3.0, FaceTime.
+  - *Conexão & Rede:* Wi-Fi (WSC/WPS binário), Bluetooth (OOB).
+  - *Localização & Apps:* GPS/Maps, Atalho do iPhone (`shortcuts://`), App Store/Google Play, Android App (AAR), Deep Link.
+  - *Indústria & Segurança:* Selo de Autenticidade/Anti-Pirataria (`{n:6}` + `{rand8}`/`{uuid}`), Patrimônio/Estoque JSON, Webhook/IoT.
+  - *Avançado:* MIME/JSON, Registro Externo e Registro Hexadecimal Bruto (Raw NDEF).
+- **Multi-Registro NDEF na mesma tag** (ex.: URL + Texto + Android App juntos).
+- **Fábrica Industrial de Lotes (1.000.000+ tags):** gera blocos CSV paginados (até 100.000 tags/arquivo) com `{n:7}`, `{rand8}`, `{uuid}`, `{hex8}`, `{date}` prontos para **NFC TagWriter by NXP (iPhone)** ou gravação industrial.
+- **Analisador Profundo & Auditoria:** identifica fabricante ISO, estima chip (NTAG213/215/216/424 DNA), barra visual de memória, UID em 4 formatos, Hex/ASCII Dump por registro, clonagem 1→N e exportação CSV de inventário.
+- **Ferramentas Pro:** Clonar Tag (1→N), Apagar/Formatar em Lote, Bloquear Somente-Leitura em Lote e Calculadora/Comparador de Chips NFC.
 
 ---
 

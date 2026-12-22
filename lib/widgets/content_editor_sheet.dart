@@ -12,10 +12,12 @@ class ContentEditorSheet extends StatefulWidget {
     super.key,
     required this.contentType,
     this.existingItem,
+    this.preset,
   });
 
   final NfcContentType contentType;
   final NfcBatchItem? existingItem;
+  final NfcQuickPreset? preset;
 
   @override
   State<ContentEditorSheet> createState() => _ContentEditorSheetState();
@@ -26,24 +28,51 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
   late final TextEditingController _labelController;
   final Map<String, TextEditingController> _fieldControllers = {};
   final Map<String, String> _dropdownValues = {};
+  final List<NfcSubRecord> _extraRecords = [];
 
   _CreationMode _mode = _CreationMode.single;
-  final TextEditingController _countController = TextEditingController(text: '10');
-  final TextEditingController _startController = TextEditingController(text: '1');
-  final TextEditingController _stepController = TextEditingController(text: '1');
+  final TextEditingController _countController =
+      TextEditingController(text: '10');
+  final TextEditingController _startController =
+      TextEditingController(text: '1');
+  final TextEditingController _stepController =
+      TextEditingController(text: '1');
 
   bool get _isEditing => widget.existingItem != null;
+
+  static const _dynamicTokens = [
+    ('{n}', '1, 2, 3'),
+    ('{n:4}', '0001'),
+    ('{n:6}', '000001'),
+    ('{rand8}', 'Código único'),
+    ('{uuid}', 'UUID v4'),
+    ('{hex8}', 'HEX único'),
+    ('{date}', 'Data hoje'),
+  ];
 
   @override
   void initState() {
     super.initState();
     final existing = widget.existingItem;
+    final preset = widget.preset;
+
+    if (preset != null) {
+      _mode = preset.isSequence ? _CreationMode.sequence : _CreationMode.repeat;
+      _countController.text = preset.defaultCount.toString();
+    }
+
     _labelController = TextEditingController(
-      text: existing?.label ?? widget.contentType.name,
+      text: existing?.label ?? preset?.labelTemplate ?? widget.contentType.name,
     );
 
+    if (existing != null && existing.extraRecords.isNotEmpty) {
+      _extraRecords.addAll(existing.extraRecords);
+    }
+
     for (final spec in widget.contentType.fields) {
-      final initial = existing?.fields[spec.key] ?? spec.defaultValue;
+      final initial = existing?.fields[spec.key] ??
+          preset?.fields[spec.key] ??
+          spec.defaultValue;
       if (spec.options != null) {
         _dropdownValues[spec.key] =
             spec.options!.contains(initial) ? initial : spec.options!.first;
@@ -87,6 +116,124 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
     return map;
   }
 
+  void _insertTokenIntoFirstField(String token) {
+    if (_fieldControllers.isEmpty) return;
+    final firstCtrl = _fieldControllers.values.first;
+    final text = firstCtrl.text;
+    final sel = firstCtrl.selection;
+    final pos = sel.isValid ? sel.start : text.length;
+    final updated = text.substring(0, pos) + token + text.substring(pos);
+    firstCtrl.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: pos + token.length),
+    );
+    if (_mode == _CreationMode.single) {
+      setState(() => _mode = _CreationMode.sequence);
+    }
+  }
+
+  Future<void> _addExtraRecordDialog() async {
+    NfcContentType selected = NfcContentType.text;
+    final valueCtrl = TextEditingController();
+    final extraKeyCtrl = TextEditingController();
+
+    final created = await showDialog<NfcSubRecord>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text('Adicionar Registro Extra na Mesma Tag'),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Combine múltiplos registros NDEF na mesma tag física (ex.: URL + Texto + App Android).',
+                  style: TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<NfcContentType>(
+                  initialValue: selected,
+                  decoration: const InputDecoration(
+                    labelText: 'Tipo do registro extra',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: const [
+                    NfcContentType.text,
+                    NfcContentType.url,
+                    NfcContentType.androidApp,
+                    NfcContentType.phone,
+                    NfcContentType.email,
+                    NfcContentType.mime,
+                  ]
+                      .map(
+                        (t) => DropdownMenuItem(value: t, child: Text(t.name)),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setDlgState(() => selected = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: valueCtrl,
+                  decoration: InputDecoration(
+                    labelText: selected.fields.first.label,
+                    hintText: selected.fields.first.hint,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                if (selected == NfcContentType.mime) ...[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: extraKeyCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Conteúdo UTF-8 / JSON',
+                      hintText: '{"tag": "{n}"}',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final primaryVal = valueCtrl.text.trim();
+                if (primaryVal.isEmpty) return;
+                final fields = <String, String>{
+                  for (final spec in selected.fields)
+                    spec.key: spec.defaultValue,
+                  selected.fields.first.key: primaryVal,
+                };
+                if (selected == NfcContentType.mime) {
+                  fields['data'] = extraKeyCtrl.text.trim();
+                }
+                Navigator.of(ctx).pop(
+                  NfcSubRecord(type: selected, fields: fields),
+                );
+              },
+              child: const Text('Adicionar Registro'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    valueCtrl.dispose();
+    extraKeyCtrl.dispose();
+    if (created != null) {
+      setState(() => _extraRecords.add(created));
+    }
+  }
+
   ({String preview, int bytes, String chip, String? error}) _computePreview() {
     final start = int.tryParse(_startController.text.trim()) ?? 1;
     final rawFields = _collectFields();
@@ -94,13 +241,26 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
         ? rawFields.map(
             (k, v) => MapEntry(
               k,
-              CsvBatchService.applyCounterTemplate(v, number: start, index: 0),
+              CsvBatchService.applyCounterTemplate(
+                v,
+                number: start,
+                index: 0,
+                sharedUuid: '550e8400-e29b-41d4-a716-446655440000',
+                sharedRand8: 'K8M4P9X2',
+              ),
             ),
           )
         : rawFields;
 
     try {
-      final msg = NdefEncoder.encodeFields(widget.contentType, sampleFields);
+      final sampleItem = NfcBatchItem(
+        id: 'preview',
+        type: widget.contentType,
+        label: _labelController.text.trim(),
+        fields: sampleFields,
+        extraRecords: _extraRecords,
+      );
+      final msg = NdefEncoder.encodeItem(sampleItem);
       final bytes = msg.byteLength;
       return (
         preview: NdefEncoder.previewText(widget.contentType, sampleFields),
@@ -122,7 +282,6 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
     if (!_formKey.currentState!.validate()) return;
     final fields = _collectFields();
 
-    // Validate encoding of first item before adding
     final start = int.tryParse(_startController.text.trim()) ?? 1;
     final testFields = _mode == _CreationMode.sequence
         ? fields.map(
@@ -134,7 +293,15 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
         : fields;
 
     try {
-      NdefEncoder.encodeFields(widget.contentType, testFields);
+      NdefEncoder.encodeItem(
+        NfcBatchItem(
+          id: 'check',
+          type: widget.contentType,
+          label: 'check',
+          fields: testFields,
+          extraRecords: _extraRecords,
+        ),
+      );
     } catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Erro no formato: $e')),
@@ -148,6 +315,7 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
             ? widget.contentType.name
             : _labelController.text.trim(),
         fields: fields,
+        extraRecords: _extraRecords,
         status: BatchItemStatus.pending,
         clearError: true,
       );
@@ -157,7 +325,7 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
 
     final count = _mode == _CreationMode.single
         ? 1
-        : (int.tryParse(_countController.text.trim()) ?? 1).clamp(1, 500);
+        : (int.tryParse(_countController.text.trim()) ?? 1).clamp(1, 5000);
     final step = _mode == _CreationMode.sequence
         ? (int.tryParse(_stepController.text.trim()) ?? 1)
         : 0;
@@ -166,12 +334,12 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
       type: widget.contentType,
       labelTemplate: _labelController.text.trim(),
       fieldTemplates: fields,
+      extraRecordTemplates: _extraRecords,
       count: count,
       startNumber: _mode == _CreationMode.sequence ? start : 1,
       step: _mode == _CreationMode.sequence ? step : 1,
     );
 
-    // For repeat mode, keep exact fields without counter substitution
     final finalItems = _mode == _CreationMode.repeat
         ? List.generate(
             count,
@@ -182,6 +350,7 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
                   ? '${_labelController.text.trim()} #${i + 1}'
                   : _labelController.text.trim(),
               fields: Map<String, String>.from(fields),
+              extraRecords: List<NfcSubRecord>.from(_extraRecords),
             ),
           )
         : generated;
@@ -245,7 +414,7 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 if (!_isEditing) ...[
                   SegmentedButton<_CreationMode>(
                     segments: const [
@@ -290,14 +459,14 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
                                 controller: _countController,
                                 keyboardType: TextInputType.number,
                                 decoration: const InputDecoration(
-                                  labelText: 'Quantidade',
+                                  labelText: 'Quantidade (até 5.000)',
                                   border: OutlineInputBorder(),
                                   isDense: true,
                                 ),
                                 validator: (v) {
                                   final n = int.tryParse(v ?? '');
-                                  if (n == null || n < 1 || n > 500) {
-                                    return '1 a 500';
+                                  if (n == null || n < 1 || n > 5000) {
+                                    return '1 a 5000';
                                   }
                                   return null;
                                 },
@@ -334,8 +503,25 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
                         if (_mode == _CreationMode.sequence) ...[
                           const SizedBox(height: 8),
                           Text(
-                            'Dica: use {n} para 1, 2, 3... ou {n:3} para 001, 002, 003... em qualquer campo.',
-                            style: theme.textTheme.bodySmall,
+                            'Toque para inserir variável dinâmica (para lotes grandes use a aba Ferramentas → Fábrica 1M):',
+                            style: theme.textTheme.labelSmall,
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final (token, desc) in _dynamicTokens)
+                                ActionChip(
+                                  label: Text(
+                                    '$token ($desc)',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () =>
+                                      _insertTokenIntoFirstField(token),
+                                ),
+                            ],
                           ),
                         ],
                       ],
@@ -347,7 +533,7 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
                   controller: _labelController,
                   decoration: InputDecoration(
                     labelText: _mode == _CreationMode.sequence
-                        ? 'Nome na fila (ex.: Mesa {n:2})'
+                        ? 'Nome na fila (ex.: Mesa {n:2} ou Selo #{n:6})'
                         : 'Nome identificador na fila',
                     border: const OutlineInputBorder(),
                   ),
@@ -394,6 +580,55 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
                     ),
                   const SizedBox(height: 12),
                 ],
+
+                // Multi-record section
+                Row(
+                  children: [
+                    Text(
+                      'Multi-Registro na mesma tag (${1 + _extraRecords.length})',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: _addExtraRecordDialog,
+                      icon: const Icon(Icons.add_circle_outline, size: 18),
+                      label: const Text('Adicionar Registro'),
+                    ),
+                  ],
+                ),
+                if (_extraRecords.isNotEmpty) ...[
+                  for (int i = 0; i < _extraRecords.length; i++)
+                    Card(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(_extraRecords[i].type.icon, size: 18),
+                        title: Text(_extraRecords[i].type.name),
+                        subtitle: Text(
+                          NdefEncoder.previewText(
+                            _extraRecords[i].type,
+                            _extraRecords[i].fields,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11,
+                          ),
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          onPressed: () =>
+                              setState(() => _extraRecords.removeAt(i)),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                ],
+
+                // Live NDEF preview & chip compatibility
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
@@ -411,10 +646,12 @@ class _ContentEditorSheetState extends State<ContentEditorSheet> {
                             color: theme.colorScheme.primary,
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            'Prévia NDEF (${preview.bytes} bytes • ${preview.chip})',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
+                          Expanded(
+                            child: Text(
+                              'Prévia NDEF (${preview.bytes} B • ${preview.chip})',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                         ],

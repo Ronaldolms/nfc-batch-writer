@@ -12,12 +12,18 @@ class DecodedRecordPreview {
     required this.typeLabel,
     required this.content,
     required this.byteLength,
+    required this.tnfName,
+    required this.payloadHex,
+    required this.hexDump,
   });
 
   final String formatLabel;
   final String typeLabel;
   final String content;
   final int byteLength;
+  final String tnfName;
+  final String payloadHex;
+  final String hexDump;
 }
 
 class NdefEncoder {
@@ -61,16 +67,45 @@ class NdefEncoder {
     'urn:nfc:', // 0x23
   ];
 
+  /// Encodes a full [NfcBatchItem] including its primary record and any bundled
+  /// multi-records ([NfcBatchItem.extraRecords]) into a single [NdefMessage].
   static NdefMessage encodeItem(NfcBatchItem item) {
-    return encodeFields(item.type, item.fields);
+    final records = <NdefRecord>[
+      encodeSingleRecord(item.type, item.fields),
+      for (final extra in item.extraRecords)
+        encodeSingleRecord(extra.type, extra.fields),
+    ];
+    return NdefMessage(records: records);
+  }
+
+  /// Creates an empty NDEF message (used to erase/reset writable NFC tags).
+  static NdefMessage createEmptyMessage() {
+    return NdefMessage(
+      records: [
+        NdefRecord(
+          typeNameFormat: TypeNameFormat.empty,
+          type: Uint8List(0),
+          identifier: Uint8List(0),
+          payload: Uint8List(0),
+        ),
+      ],
+    );
   }
 
   static NdefMessage encodeFields(
     NfcContentType type,
     Map<String, String> fields,
   ) {
-    final record = switch (type) {
-      NfcContentType.url => createUriRecord(_normalizeUrl(fields['url'] ?? '')),
+    return NdefMessage(records: [encodeSingleRecord(type, fields)]);
+  }
+
+  static NdefRecord encodeSingleRecord(
+    NfcContentType type,
+    Map<String, String> fields,
+  ) {
+    return switch (type) {
+      NfcContentType.url =>
+        createUriRecord(_normalizeUrl(fields['url'] ?? '')),
       NfcContentType.text => createTextRecord(
           fields['text'] ?? '',
           languageCode: (fields['lang']?.trim().isNotEmpty ?? false)
@@ -124,9 +159,32 @@ class NdefEncoder {
           (fields['type'] ?? 'custom').trim(),
           Uint8List.fromList(utf8.encode(fields['payload'] ?? '')),
         ),
+      NfcContentType.googleReview =>
+        createUriRecord(_buildGoogleReviewUri(fields)),
+      NfcContentType.menu => createUriRecord(_buildMenuUri(fields)),
+      NfcContentType.utmUrl => createUriRecord(_buildUtmUri(fields)),
+      NfcContentType.coupon => _buildCouponRecord(fields),
+      NfcContentType.crypto => createUriRecord(_buildCryptoUri(fields)),
+      NfcContentType.music => createUriRecord(_buildMusicUri(fields)),
+      NfcContentType.appStore => createUriRecord(_buildAppStoreUri(fields)),
+      NfcContentType.smartPoster => _buildSmartPosterRecord(fields),
+      NfcContentType.calendarEvent => createMimeRecord(
+          'text/calendar',
+          Uint8List.fromList(utf8.encode(_buildCalendarEvent(fields))),
+        ),
+      NfcContentType.medicalIce => createTextRecord(
+          _buildMedicalIceText(fields),
+          languageCode: 'pt',
+        ),
+      NfcContentType.antiCounterfeit =>
+        createUriRecord(_buildAntiCounterfeitUri(fields)),
+      NfcContentType.assetTag => createMimeRecord(
+          'application/json',
+          Uint8List.fromList(utf8.encode(_buildAssetJson(fields))),
+        ),
+      NfcContentType.webhook => createUriRecord(_buildWebhookUri(fields)),
+      NfcContentType.rawHex => _buildRawHexRecord(fields),
     };
-
-    return NdefMessage(records: [record]);
   }
 
   /// Creates an NFC Forum Well-Known Text record (TNF=0x01, Type='T').
@@ -138,12 +196,15 @@ class NdefEncoder {
       languageCode.length > 63 ? languageCode.substring(0, 63) : languageCode,
     );
     final textBytes = utf8.encode(text);
-    // Bit 7 = 0 (UTF-8), Bits 5..0 = length of language code
     final statusByte = langBytes.length & 0x3F;
     final payload = Uint8List(1 + langBytes.length + textBytes.length)
       ..[0] = statusByte
       ..setRange(1, 1 + langBytes.length, langBytes)
-      ..setRange(1 + langBytes.length, 1 + langBytes.length + textBytes.length, textBytes);
+      ..setRange(
+        1 + langBytes.length,
+        1 + langBytes.length + textBytes.length,
+        textBytes,
+      );
 
     return NdefRecord(
       typeNameFormat: TypeNameFormat.wellKnown,
@@ -159,7 +220,6 @@ class NdefEncoder {
     int prefixCode = 0x00;
     String remainder = trimmed;
 
-    // Pick longest matching prefix from 0x01..0x23
     int bestLen = 0;
     for (int i = 1; i < uriPrefixes.length; i++) {
       final prefix = uriPrefixes[i];
@@ -209,8 +269,78 @@ class NdefEncoder {
     );
   }
 
+  /// Creates an official NFC Forum Smart Poster record (TNF=0x01, Type='Sp')
+  /// containing nested URI ('U') and Title ('T') NDEF sub-records.
+  static NdefRecord _buildSmartPosterRecord(Map<String, String> fields) {
+    final uri = _normalizeUrl(fields['url'] ?? '');
+    final title = (fields['title'] ?? '').trim();
+    final lang = (fields['lang']?.trim().isNotEmpty ?? false)
+        ? fields['lang']!.trim()
+        : 'pt';
+
+    final subRecords = <NdefRecord>[
+      createUriRecord(uri),
+      if (title.isNotEmpty) createTextRecord(title, languageCode: lang),
+    ];
+
+    final bytes = _serializeNdefRecords(subRecords);
+    return NdefRecord(
+      typeNameFormat: TypeNameFormat.wellKnown,
+      type: Uint8List.fromList(const [0x53, 0x70]), // 'Sp'
+      identifier: Uint8List(0),
+      payload: bytes,
+    );
+  }
+
+  /// Serializes a list of NDEF records into standard NFC Forum binary format.
+  static Uint8List _serializeNdefRecords(List<NdefRecord> records) {
+    final builder = BytesBuilder();
+    for (int i = 0; i < records.length; i++) {
+      final rec = records[i];
+      final mb = i == 0 ? 0x80 : 0x00;
+      final me = i == records.length - 1 ? 0x40 : 0x00;
+      final sr = rec.payload.length <= 255 ? 0x10 : 0x00;
+      final il = rec.identifier.isNotEmpty ? 0x08 : 0x00;
+      final tnf = _tnfToInt(rec.typeNameFormat) & 0x07;
+
+      builder.addByte(mb | me | sr | il | tnf);
+      builder.addByte(rec.type.length);
+      if (sr != 0) {
+        builder.addByte(rec.payload.length);
+      } else {
+        final len = rec.payload.length;
+        builder.add([
+          (len >> 24) & 0xFF,
+          (len >> 16) & 0xFF,
+          (len >> 8) & 0xFF,
+          len & 0xFF,
+        ]);
+      }
+      if (il != 0) {
+        builder.addByte(rec.identifier.length);
+      }
+      builder.add(rec.type);
+      if (il != 0) builder.add(rec.identifier);
+      builder.add(rec.payload);
+    }
+    return builder.toBytes();
+  }
+
+  static int _tnfToInt(TypeNameFormat tnf) {
+    return switch (tnf) {
+      TypeNameFormat.empty => 0x00,
+      TypeNameFormat.wellKnown => 0x01,
+      TypeNameFormat.media => 0x02,
+      TypeNameFormat.absoluteUri => 0x03,
+      TypeNameFormat.external => 0x04,
+      TypeNameFormat.unknown => 0x05,
+      TypeNameFormat.unchanged => 0x06,
+    };
+  }
+
   /// Returns a human-readable recommendation for common NFC tag capacities.
   static String recommendedTagChip(int byteLength) {
+    if (byteLength <= 48) return 'Ultralight / NTAG213';
     if (byteLength <= 137) return 'NTAG213 (144 B)';
     if (byteLength <= 492) return 'NTAG215 (504 B)';
     if (byteLength <= 872) return 'NTAG216 (888 B)';
@@ -235,22 +365,56 @@ class NdefEncoder {
       NfcContentType.iosShortcut => _buildShortcutUri(fields),
       NfcContentType.facetime => _buildFacetimeUri(fields),
       NfcContentType.deepLink => (fields['uri'] ?? '').trim(),
-      NfcContentType.bluetooth => 'BT MAC: ${(fields['mac'] ?? '').toUpperCase()}',
-      NfcContentType.androidApp => 'AAR: ${(fields['packageName'] ?? '').trim()}',
+      NfcContentType.bluetooth =>
+        'BT MAC: ${(fields['mac'] ?? '').toUpperCase()}',
+      NfcContentType.androidApp =>
+        'AAR: ${(fields['packageName'] ?? '').trim()}',
       NfcContentType.mime =>
         '${fields['mimeType'] ?? 'text/plain'}\n${fields['data'] ?? ''}',
       NfcContentType.externalRecord =>
         '${fields['domain'] ?? ''}:${fields['type'] ?? ''}\n${fields['payload'] ?? ''}',
+      NfcContentType.googleReview => _buildGoogleReviewUri(fields),
+      NfcContentType.menu => _buildMenuUri(fields),
+      NfcContentType.utmUrl => _buildUtmUri(fields),
+      NfcContentType.coupon => _buildCouponPreview(fields),
+      NfcContentType.crypto => _buildCryptoUri(fields),
+      NfcContentType.music => _buildMusicUri(fields),
+      NfcContentType.appStore => _buildAppStoreUri(fields),
+      NfcContentType.smartPoster =>
+        '${(fields['title'] ?? '').trim()}\n${_normalizeUrl(fields['url'] ?? '')}',
+      NfcContentType.calendarEvent => _buildCalendarEvent(fields),
+      NfcContentType.medicalIce => _buildMedicalIceText(fields),
+      NfcContentType.antiCounterfeit => _buildAntiCounterfeitUri(fields),
+      NfcContentType.assetTag => _buildAssetJson(fields),
+      NfcContentType.webhook => _buildWebhookUri(fields),
+      NfcContentType.rawHex =>
+        'TNF:${fields['tnf'] ?? 'wellKnown'} TYPE:0x${fields['typeHex'] ?? ''} PAYLOAD:${fields['payloadHex'] ?? ''}',
     };
   }
 
-  /// Decodes any NDEF message into readable previews (for the Inspector/Reader tab).
+  /// Decodes any NDEF message into rich readable + hex dump previews.
   static List<DecodedRecordPreview> decodeMessage(NdefMessage message) {
     return message.records.map(_decodeRecord).toList();
   }
 
   static DecodedRecordPreview _decodeRecord(NdefRecord record) {
     final typeStr = _safeUtf8(record.type);
+    final payloadHex = bytesToHex(record.payload);
+    final hexDump = formatHexDump(record.payload);
+    final tnfName = record.typeNameFormat.name;
+
+    if (record.typeNameFormat == TypeNameFormat.empty) {
+      return DecodedRecordPreview(
+        formatLabel: 'Registro Vazio',
+        typeLabel: 'EMPTY',
+        content: '(Tag formatada / vazia)',
+        byteLength: record.byteLength,
+        tnfName: tnfName,
+        payloadHex: payloadHex,
+        hexDump: hexDump,
+      );
+    }
+
     if (record.typeNameFormat == TypeNameFormat.wellKnown) {
       if (typeStr == 'T' && record.payload.isNotEmpty) {
         final status = record.payload[0];
@@ -267,6 +431,9 @@ class NdefEncoder {
             typeLabel: 'T ($lang)',
             content: text,
             byteLength: record.byteLength,
+            tnfName: tnfName,
+            payloadHex: payloadHex,
+            hexDump: hexDump,
           );
         }
       } else if (typeStr == 'U' && record.payload.isNotEmpty) {
@@ -275,9 +442,22 @@ class NdefEncoder {
         final rest = _safeUtf8(record.payload.sublist(1));
         return DecodedRecordPreview(
           formatLabel: 'Well-Known URI',
-          typeLabel: 'U',
+          typeLabel: 'U (0x${code.toRadixString(16).padLeft(2, '0')})',
           content: '$prefix$rest',
           byteLength: record.byteLength,
+          tnfName: tnfName,
+          payloadHex: payloadHex,
+          hexDump: hexDump,
+        );
+      } else if (typeStr == 'Sp') {
+        return DecodedRecordPreview(
+          formatLabel: 'Smart Poster (NFC Forum)',
+          typeLabel: 'Sp',
+          content: _decodeSmartPosterSummary(record.payload),
+          byteLength: record.byteLength,
+          tnfName: tnfName,
+          payloadHex: payloadHex,
+          hexDump: hexDump,
         );
       }
     }
@@ -289,6 +469,9 @@ class NdefEncoder {
           typeLabel: typeStr,
           content: _decodeWifiWscSummary(record.payload),
           byteLength: record.byteLength,
+          tnfName: tnfName,
+          payloadHex: payloadHex,
+          hexDump: hexDump,
         );
       }
       if (typeStr == 'application/vnd.bluetooth.ep.oob') {
@@ -297,6 +480,9 @@ class NdefEncoder {
           typeLabel: typeStr,
           content: _decodeBluetoothOob(record.payload),
           byteLength: record.byteLength,
+          tnfName: tnfName,
+          payloadHex: payloadHex,
+          hexDump: hexDump,
         );
       }
       return DecodedRecordPreview(
@@ -304,6 +490,9 @@ class NdefEncoder {
         typeLabel: typeStr,
         content: _safeUtf8(record.payload),
         byteLength: record.byteLength,
+        tnfName: tnfName,
+        payloadHex: payloadHex,
+        hexDump: hexDump,
       );
     }
 
@@ -313,6 +502,9 @@ class NdefEncoder {
         typeLabel: typeStr,
         content: _safeUtf8(record.payload),
         byteLength: record.byteLength,
+        tnfName: tnfName,
+        payloadHex: payloadHex,
+        hexDump: hexDump,
       );
     }
 
@@ -321,8 +513,96 @@ class NdefEncoder {
       typeLabel: typeStr.isEmpty ? '-' : typeStr,
       content: _safeUtf8(record.payload),
       byteLength: record.byteLength,
+      tnfName: tnfName,
+      payloadHex: payloadHex,
+      hexDump: hexDump,
     );
   }
+
+  /// Converts a decoded record back into a reusable [NfcBatchItem] (for cloning).
+  static NfcBatchItem decodedToBatchItem(
+    List<DecodedRecordPreview> records, {
+    required String label,
+  }) {
+    final now = DateTime.now().microsecondsSinceEpoch;
+    if (records.isEmpty) {
+      return NfcBatchItem(
+        id: '${now}_clone',
+        type: NfcContentType.text,
+        label: label,
+        fields: const {'text': '', 'lang': 'pt'},
+      );
+    }
+
+    NfcSubRecord mapPreview(DecodedRecordPreview rec) {
+      if (rec.formatLabel.contains('URI')) {
+        final uri = rec.content.trim();
+        if (uri.startsWith('http://') || uri.startsWith('https://')) {
+          return NfcSubRecord(type: NfcContentType.url, fields: {'url': uri});
+        }
+        return NfcSubRecord(type: NfcContentType.deepLink, fields: {'uri': uri});
+      }
+      if (rec.formatLabel.contains('MIME Media')) {
+        return NfcSubRecord(
+          type: NfcContentType.mime,
+          fields: {'mimeType': rec.typeLabel, 'data': rec.content},
+        );
+      }
+      if (rec.formatLabel.contains('External') && rec.typeLabel.contains(':')) {
+        final parts = rec.typeLabel.split(':');
+        return NfcSubRecord(
+          type: NfcContentType.externalRecord,
+          fields: {
+            'domain': parts.first,
+            'type': parts.sublist(1).join(':'),
+            'payload': rec.content,
+          },
+        );
+      }
+      return NfcSubRecord(
+        type: NfcContentType.text,
+        fields: {'text': rec.content, 'lang': 'pt'},
+      );
+    }
+
+    final primary = mapPreview(records.first);
+    final extras = records.skip(1).map(mapPreview).toList();
+    return NfcBatchItem(
+      id: '${now}_clone',
+      type: primary.type,
+      label: label,
+      fields: primary.fields,
+      extraRecords: extras,
+    );
+  }
+
+  static String bytesToHex(Uint8List bytes) {
+    return bytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase())
+        .join(' ');
+  }
+
+  /// Formats bytes as an 8-byte wide classic Hex + ASCII dump.
+  static String formatHexDump(Uint8List bytes) {
+    if (bytes.isEmpty) return '(0 bytes)';
+    final buf = StringBuffer();
+    for (int offset = 0; offset < bytes.length; offset += 8) {
+      final end = (offset + 8).clamp(0, bytes.length);
+      final slice = bytes.sublist(offset, end);
+      final addr = offset.toRadixString(16).padLeft(4, '0').toUpperCase();
+      final hex = slice
+          .map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase())
+          .join(' ')
+          .padRight(23);
+      final asciiPart = slice
+          .map((b) => (b >= 32 && b <= 126) ? String.fromCharCode(b) : '.')
+          .join();
+      buf.writeln('$addr  $hex  |$asciiPart|');
+    }
+    return buf.toString().trimRight();
+  }
+
+  // === BUILDERS FOR ALL 32 TYPES ===
 
   static String _normalizeUrl(String raw) {
     final trimmed = raw.trim();
@@ -416,6 +696,8 @@ class NdefEncoder {
       'X (Twitter)' => 'https://x.com/$clean',
       'Facebook' => 'https://facebook.com/$clean',
       'Telegram' => 'https://t.me/$clean',
+      'Threads' => 'https://threads.net/@$clean',
+      'Pinterest' => 'https://pinterest.com/$clean',
       _ => 'https://instagram.com/$clean',
     };
   }
@@ -437,6 +719,202 @@ class NdefEncoder {
     return '$scheme://$target';
   }
 
+  static String _buildGoogleReviewUri(Map<String, String> fields) {
+    final raw = (fields['placeId'] ?? '').trim();
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      return raw;
+    }
+    return 'https://search.google.com/local/writereview?placeid=${Uri.encodeComponent(raw)}';
+  }
+
+  static String _buildMenuUri(Map<String, String> fields) {
+    final base = _normalizeUrl(fields['baseUrl'] ?? '');
+    final table = (fields['tableParam'] ?? '').trim();
+    if (table.isEmpty) return base;
+    if (base.endsWith('/') || base.endsWith('=') || base.contains('?')) {
+      return '$base$table';
+    }
+    return '$base/$table';
+  }
+
+  static String _buildUtmUri(Map<String, String> fields) {
+    final base = _normalizeUrl(fields['url'] ?? '');
+    if (base.isEmpty) return '';
+    final params = <String>[];
+    void addParam(String key, String? val) {
+      final v = (val ?? '').trim();
+      if (v.isNotEmpty) params.add('$key=${Uri.encodeComponent(v)}');
+    }
+
+    addParam('utm_source', fields['source']);
+    addParam('utm_medium', fields['medium']);
+    addParam('utm_campaign', fields['campaign']);
+    addParam('utm_content', fields['content']);
+    if (params.isEmpty) return base;
+    final sep = base.contains('?') ? '&' : '?';
+    return '$base$sep${params.join('&')}';
+  }
+
+  static String _buildCouponPreview(Map<String, String> fields) {
+    final base = (fields['baseUrl'] ?? '').trim();
+    final code = (fields['code'] ?? '').trim();
+    if (base.isEmpty) return code;
+    final norm = _normalizeUrl(base);
+    return '$norm${Uri.encodeComponent(code)}';
+  }
+
+  static NdefRecord _buildCouponRecord(Map<String, String> fields) {
+    final base = (fields['baseUrl'] ?? '').trim();
+    if (base.isEmpty) {
+      return createTextRecord((fields['code'] ?? '').trim(), languageCode: 'pt');
+    }
+    return createUriRecord(_buildCouponPreview(fields));
+  }
+
+  static String _buildCryptoUri(Map<String, String> fields) {
+    final net = (fields['network'] ?? 'bitcoin').trim().toLowerCase();
+    final addr = (fields['address'] ?? '').trim();
+    final amount = (fields['amount'] ?? '').trim();
+    if (amount.isEmpty) return '$net:$addr';
+    return '$net:$addr?amount=$amount';
+  }
+
+  static String _buildMusicUri(Map<String, String> fields) {
+    final raw = (fields['url'] ?? '').trim();
+    if (raw.startsWith('http://') ||
+        raw.startsWith('https://') ||
+        raw.contains('://')) {
+      return raw;
+    }
+    final service = fields['service'] ?? 'Spotify';
+    return switch (service) {
+      'Spotify' => 'https://open.spotify.com/track/$raw',
+      'Apple Music' => 'https://music.apple.com/$raw',
+      'YouTube Music' => 'https://music.youtube.com/watch?v=$raw',
+      'Deezer' => 'https://www.deezer.com/track/$raw',
+      'SoundCloud' => 'https://soundcloud.com/$raw',
+      _ => _normalizeUrl(raw),
+    };
+  }
+
+  static String _buildAppStoreUri(Map<String, String> fields) {
+    final store = fields['store'] ?? 'Apple App Store (iOS)';
+    final id = (fields['appId'] ?? '').trim();
+    if (id.startsWith('http://') || id.startsWith('https://')) return id;
+    if (store.contains('Google Play')) {
+      return 'https://play.google.com/store/apps/details?id=$id';
+    }
+    final cleanId = id.startsWith('id') ? id : 'id$id';
+    return 'https://apps.apple.com/app/$cleanId';
+  }
+
+  static String _buildCalendarEvent(Map<String, String> fields) {
+    final buf = StringBuffer()
+      ..writeln('BEGIN:VCALENDAR')
+      ..writeln('VERSION:2.0')
+      ..writeln('BEGIN:VEVENT')
+      ..writeln('SUMMARY:${(fields['summary'] ?? '').trim()}')
+      ..writeln('DTSTART:${(fields['start'] ?? '').trim()}')
+      ..writeln('DTEND:${(fields['end'] ?? '').trim()}');
+    final loc = (fields['location'] ?? '').trim();
+    if (loc.isNotEmpty) buf.writeln('LOCATION:$loc');
+    final desc = (fields['description'] ?? '').trim();
+    if (desc.isNotEmpty) buf.writeln('DESCRIPTION:$desc');
+    buf
+      ..writeln('END:VEVENT')
+      ..write('END:VCALENDAR');
+    return buf.toString();
+  }
+
+  static String _buildMedicalIceText(Map<String, String> fields) {
+    final parts = <String>[
+      'ICE - EMERGÊNCIA',
+      'Nome: ${(fields['name'] ?? '').trim()}',
+      if ((fields['bloodType'] ?? '').trim().isNotEmpty)
+        'Sangue: ${fields['bloodType']!.trim()}',
+      if ((fields['allergies'] ?? '').trim().isNotEmpty)
+        'Alergias: ${fields['allergies']!.trim()}',
+      'Contato: ${(fields['emergencyPhone'] ?? '').trim()}',
+    ];
+    return parts.join(' | ');
+  }
+
+  static String _buildAntiCounterfeitUri(Map<String, String> fields) {
+    final base = _normalizeUrl(fields['verifyUrl'] ?? '');
+    if (base.isEmpty) return '';
+    final params = <String>[];
+    void add(String k, String? v) {
+      final val = (v ?? '').trim();
+      if (val.isNotEmpty) params.add('$k=${Uri.encodeComponent(val)}');
+    }
+
+    add('lote', fields['batchCode']);
+    add('sn', fields['serial']);
+    add('t', fields['token']);
+    final sep = base.contains('?') ? '&' : '?';
+    return '$base$sep${params.join('&')}';
+  }
+
+  static String _buildAssetJson(Map<String, String> fields) {
+    final map = <String, String>{
+      'sku': (fields['sku'] ?? '').trim(),
+      'lot': (fields['lot'] ?? '').trim(),
+      if ((fields['sector'] ?? '').trim().isNotEmpty)
+        'sector': fields['sector']!.trim(),
+      if ((fields['note'] ?? '').trim().isNotEmpty)
+        'note': fields['note']!.trim(),
+    };
+    return jsonEncode(map);
+  }
+
+  static String _buildWebhookUri(Map<String, String> fields) {
+    final base = _normalizeUrl(fields['endpoint'] ?? '');
+    if (base.isEmpty) return '';
+    final tagId = (fields['tagId'] ?? '').trim();
+    final action = (fields['action'] ?? '').trim();
+    final params = <String>[
+      if (tagId.isNotEmpty) 'tag=${Uri.encodeComponent(tagId)}',
+      if (action.isNotEmpty) 'event=${Uri.encodeComponent(action)}',
+    ];
+    if (params.isEmpty) return base;
+    final sep = base.contains('?') ? '&' : '?';
+    return '$base$sep${params.join('&')}';
+  }
+
+  static NdefRecord _buildRawHexRecord(Map<String, String> fields) {
+    final tnfStr = (fields['tnf'] ?? 'wellKnown').trim();
+    final tnf = switch (tnfStr) {
+      'media' => TypeNameFormat.media,
+      'absoluteUri' => TypeNameFormat.absoluteUri,
+      'external' => TypeNameFormat.external,
+      'unknown' => TypeNameFormat.unknown,
+      _ => TypeNameFormat.wellKnown,
+    };
+    final typeBytes = _parseHexString(fields['typeHex'] ?? '');
+    final payloadBytes = _parseHexString(fields['payloadHex'] ?? '');
+    return NdefRecord(
+      typeNameFormat: tnf,
+      type: typeBytes,
+      identifier: Uint8List(0),
+      payload: payloadBytes,
+    );
+  }
+
+  static Uint8List _parseHexString(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[^0-9a-fA-F]'), '');
+    if (cleaned.isEmpty) return Uint8List(0);
+    if (cleaned.length.isOdd) {
+      throw const FormatException(
+        'HEX inválido: número ímpar de dígitos hexadecimais.',
+      );
+    }
+    final out = Uint8List(cleaned.length ~/ 2);
+    for (int i = 0; i < cleaned.length; i += 2) {
+      out[i ~/ 2] = int.parse(cleaned.substring(i, i + 2), radix: 16);
+    }
+    return out;
+  }
+
   /// Wi-Fi Simple Configuration (WSC / WPS) TLV binary payload per Wi-Fi Alliance spec.
   static Uint8List _buildWifiWscPayload({
     required String ssid,
@@ -447,31 +925,25 @@ class NdefEncoder {
     final int encType;
     switch (authLabel) {
       case 'Aberta':
-        authType = 0x0001; // Open
-        encType = 0x0001; // None
+        authType = 0x0001;
+        encType = 0x0001;
       case 'WEP':
-        authType = 0x0001; // Open/WEP
-        encType = 0x0002; // WEP
+        authType = 0x0001;
+        encType = 0x0002;
       case 'WPA-Personal':
-        authType = 0x0002; // WPA-Personal
-        encType = 0x0004; // TKIP
+        authType = 0x0002;
+        encType = 0x0004;
       default:
-        authType = 0x0020; // WPA2-Personal
-        encType = 0x0008; // AES
+        authType = 0x0020;
+        encType = 0x0008;
     }
 
     final cred = BytesBuilder();
-    // Network Index (0x1026): 1 byte = 0x01
     _writeTlv(cred, 0x1026, Uint8List.fromList(const [0x01]));
-    // SSID (0x1045)
     _writeTlv(cred, 0x1045, Uint8List.fromList(utf8.encode(ssid)));
-    // Authentication Type (0x1003): 2 bytes big-endian
     _writeTlv(cred, 0x1003, _uint16Be(authType));
-    // Encryption Type (0x100F): 2 bytes big-endian
     _writeTlv(cred, 0x100F, _uint16Be(encType));
-    // Network Key (0x1027)
     _writeTlv(cred, 0x1027, Uint8List.fromList(utf8.encode(password)));
-    // MAC Address (0x1020): FF:FF:FF:FF:FF:FF wildcard
     _writeTlv(
       cred,
       0x1020,
@@ -480,7 +952,6 @@ class NdefEncoder {
 
     final credBytes = cred.toBytes();
     final outer = BytesBuilder();
-    // Credential container (0x100E)
     _writeTlv(outer, 0x100E, credBytes);
     return outer.toBytes();
   }
@@ -507,16 +978,63 @@ class NdefEncoder {
     for (int i = 0; i < 12; i += 2) {
       macBytes.add(int.parse(cleaned.substring(i, i + 2), radix: 16));
     }
-    // Bluetooth OOB stores BD_ADDR in little-endian (reversed byte order).
     final reversed = macBytes.reversed.toList();
     return Uint8List.fromList([0x08, 0x00, ...reversed]);
+  }
+
+  static String _decodeSmartPosterSummary(Uint8List payload) {
+    // Parse nested short-record NDEF records inside Sp payload
+    final parts = <String>[];
+    int offset = 0;
+    while (offset + 3 <= payload.length) {
+      final header = payload[offset];
+      final sr = (header & 0x10) != 0;
+      final il = (header & 0x08) != 0;
+      final typeLen = payload[offset + 1];
+      offset += 2;
+      int payloadLen;
+      if (sr) {
+        if (offset >= payload.length) break;
+        payloadLen = payload[offset];
+        offset += 1;
+      } else {
+        if (offset + 4 > payload.length) break;
+        payloadLen = (payload[offset] << 24) |
+            (payload[offset + 1] << 16) |
+            (payload[offset + 2] << 8) |
+            payload[offset + 3];
+        offset += 4;
+      }
+      int idLen = 0;
+      if (il) {
+        if (offset >= payload.length) break;
+        idLen = payload[offset];
+        offset += 1;
+      }
+      if (offset + typeLen + idLen + payloadLen > payload.length) break;
+      final recType = _safeUtf8(payload.sublist(offset, offset + typeLen));
+      offset += typeLen + idLen;
+      final recPayload = payload.sublist(offset, offset + payloadLen);
+      offset += payloadLen;
+
+      if (recType == 'U' && recPayload.isNotEmpty) {
+        final code = recPayload[0];
+        final prefix = code < uriPrefixes.length ? uriPrefixes[code] : '';
+        parts.add('URL: $prefix${_safeUtf8(recPayload.sublist(1))}');
+      } else if (recType == 'T' && recPayload.isNotEmpty) {
+        final langLen = recPayload[0] & 0x3F;
+        if (recPayload.length >= 1 + langLen) {
+          parts.add('Título: ${_safeUtf8(recPayload.sublist(1 + langLen))}');
+        }
+      }
+    }
+    return parts.isEmpty ? bytesToHex(payload) : parts.join('\n');
   }
 
   static String _decodeWifiWscSummary(Uint8List payload) {
     String ssid = '';
     String password = '';
     int offset = 0;
-    // Unwrap 0x100E credential container if present
     if (payload.length >= 4 && payload[0] == 0x10 && payload[1] == 0x0E) {
       offset = 4;
     }
@@ -542,7 +1060,7 @@ class NdefEncoder {
           .join(':');
       return 'MAC: $mac';
     }
-    return payload.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ');
+    return bytesToHex(payload);
   }
 
   static String _safeUtf8(Uint8List bytes) {

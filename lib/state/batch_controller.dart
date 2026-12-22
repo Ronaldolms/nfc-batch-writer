@@ -6,6 +6,7 @@ import 'package:nfc_manager/nfc_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/nfc_batch_item.dart';
+import '../models/nfc_chip_catalog.dart';
 import '../models/nfc_content_type.dart';
 import '../services/csv_batch_service.dart';
 import '../services/ndef_encoder.dart';
@@ -32,6 +33,7 @@ class BatchController extends ChangeNotifier {
   final NfcWriterService _nfcService;
   final List<NfcBatchItem> _items = [];
   final List<BatchLogEntry> _logs = [];
+  final List<TagInspectionResult> _scanHistory = [];
 
   NfcAvailability _nfcAvailability = NfcAvailability.unsupported;
   bool _isSessionActive = false;
@@ -43,10 +45,17 @@ class BatchController extends ChangeNotifier {
   String _statusBanner = 'Pronto para iniciar a gravação em lote.';
   TagInspectionResult? _lastInspectedTag;
   bool _isReadingTag = false;
+  bool _isAuditModeActive = false;
   String? _readerError;
+
+  // Pro Utility session state (Clone / Erase / Lock in batch)
+  NfcUtilityMode? _activeUtilityMode;
+  int _utilityProcessedCount = 0;
+  String _utilityStatus = '';
 
   List<NfcBatchItem> get items => List.unmodifiable(_items);
   List<BatchLogEntry> get logs => List.unmodifiable(_logs);
+  List<TagInspectionResult> get scanHistory => List.unmodifiable(_scanHistory);
   NfcAvailability get nfcAvailability => _nfcAvailability;
   bool get isSessionActive => _isSessionActive;
   bool get simulationMode => _simulationMode;
@@ -57,8 +66,12 @@ class BatchController extends ChangeNotifier {
   String get statusBanner => _statusBanner;
   TagInspectionResult? get lastInspectedTag => _lastInspectedTag;
   bool get isReadingTag => _isReadingTag;
+  bool get isAuditModeActive => _isAuditModeActive;
   String? get readerError => _readerError;
   bool get isNativeNfcPlatform => _nfcService.isNativeNfcPlatform;
+  NfcUtilityMode? get activeUtilityMode => _activeUtilityMode;
+  int get utilityProcessedCount => _utilityProcessedCount;
+  String get utilityStatus => _utilityStatus;
 
   int get totalCount => _items.length;
   int get writtenCount =>
@@ -235,6 +248,49 @@ class BatchController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void clearScanHistory() {
+    _scanHistory.clear();
+    notifyListeners();
+  }
+
+  /// Adds copies of the currently inspected tag directly to the batch queue.
+  int cloneInspectedTagToQueue({int copies = 1}) {
+    final tag = _lastInspectedTag;
+    if (tag == null) return 0;
+    final safeCopies = copies.clamp(1, 500);
+    final base = NdefEncoder.decodedToBatchItem(
+      tag.records,
+      label: 'Clone ${tag.uid.length > 8 ? tag.uid.substring(0, 8) : tag.uid}',
+    );
+    final generated = List.generate(
+      safeCopies,
+      (i) => base.copyWith(
+        id: '${DateTime.now().microsecondsSinceEpoch}_clone_$i',
+        label: safeCopies > 1 ? '${base.label} #${i + 1}' : base.label,
+      ),
+    );
+    addItems(generated);
+    return generated.length;
+  }
+
+  String exportScanHistoryCsv() {
+    final buf = StringBuffer();
+    buf.writeln(
+      'data_hora,uid,fabricante,chip_estimado,bytes_usados,capacidade_bytes,gravavel,registros,conteudo_principal',
+    );
+    for (final scan in _scanHistory) {
+      final primary = scan.records.isNotEmpty
+          ? scan.records.first.content
+              .replaceAll('\n', ' ')
+              .replaceAll('"', '""')
+          : '(vazia)';
+      buf.writeln(
+        '${scan.scannedAt.toIso8601String()},${scan.uid},"${scan.manufacturer}","${scan.chipEstimate}",${scan.usedBytes},${scan.maxSize},${scan.isWritable ? "Sim" : "Bloqueada"},${scan.records.length},"$primary"',
+      );
+    }
+    return buf.toString();
+  }
+
   int importFromCsvText(
     String rawText, {
     NfcContentType fallbackType = NfcContentType.text,
@@ -306,25 +362,20 @@ class BatchController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Simulates tapping a physical NFC tag during Simulation Mode (for testing on Mac/Web).
-  void simulateTagTap({bool forceDuplicate = false, int simulatedMaxBytes = 144}) {
+  /// Simulates tapping a physical NFC tag during Simulation Mode.
+  void simulateTagTap({
+    bool forceDuplicate = false,
+    int simulatedMaxBytes = 504,
+  }) {
     if (!_isSessionActive) return;
     final item = currentItem;
     if (item == null) return;
 
     try {
       final msg = NdefEncoder.encodeItem(item);
-      final random = Random();
       final uid = forceDuplicate && _lastWrittenUid != null
           ? _lastWrittenUid!
-          : List.generate(
-              7,
-              (_) => random
-                  .nextInt(256)
-                  .toRadixString(16)
-                  .padLeft(2, '0')
-                  .toUpperCase(),
-            ).join(':');
+          : _randomNxpUid();
 
       if (_preventDuplicateUid && _lastWrittenUid == uid) {
         _handleTagOutcome(
@@ -352,19 +403,28 @@ class BatchController extends ChangeNotifier {
       }
 
       _handleTagOutcome(TagWriteOutcome(success: true, tagUid: uid));
-      // Save simulated tag as last inspected for convenience
-      _lastInspectedTag = TagInspectionResult(
+      final inspected = TagInspectionResult(
         uid: uid,
         isWritable: !_lockReadOnly,
         maxSize: simulatedMaxBytes,
+        usedBytes: msg.byteLength,
         records: NdefEncoder.decodeMessage(msg),
+        technologies: const ['NDEF', 'NfcA / ISO 14443-A', 'MifareUltralight'],
+        manufacturer: NfcChipCatalog.identifyManufacturer(uid),
+        chipEstimate: NfcChipCatalog.estimateChipModel(
+          uidHex: uid,
+          maxSize: simulatedMaxBytes,
+        ),
+        rawMessage: msg,
         scannedAt: DateTime.now(),
         isSimulated: true,
       );
+      _recordInspection(inspected);
 
       if (currentItem == null) {
         _isSessionActive = false;
-        _statusBanner = 'Lote concluído com sucesso! ($writtenCount/$totalCount)';
+        _statusBanner =
+            'Lote concluído com sucesso! ($writtenCount/$totalCount)';
         _addLog('Lote simulado finalizado.');
       }
       notifyListeners();
@@ -378,51 +438,157 @@ class BatchController extends ChangeNotifier {
     }
   }
 
-  Future<void> startReadSingleTag() async {
+  Future<void> startReadSingleTag({bool continuous = false}) async {
     if (_isReadingTag) return;
     _readerError = null;
+
     if (_simulationMode || !_nfcService.isNativeNfcPlatform) {
-      // Inspect last written item in simulation mode if available
       final lastWritten = _items.lastWhere(
         (i) => i.status == BatchItemStatus.written,
         orElse: () => _items.isNotEmpty
             ? _items.first
             : NfcBatchItem(
                 id: 'demo',
-                type: NfcContentType.url,
-                label: 'Demo Tag',
-                fields: const {'url': 'https://exemplo.com/tag-001'},
+                type: NfcContentType.antiCounterfeit,
+                label: 'Selo Demo #000001',
+                fields: const {
+                  'verifyUrl': 'https://verify.minhamarca.com/check',
+                  'batchCode': 'LOTE2026A',
+                  'serial': 'SN-000001',
+                  'token': 'K8M4P9X2',
+                },
               ),
       );
       final msg = NdefEncoder.encodeItem(lastWritten);
-      _lastInspectedTag = TagInspectionResult(
-        uid: lastWritten.tagUid ?? '04:A1:B2:C3:D4:E5:F6',
+      final uid = lastWritten.tagUid ?? _randomNxpUid();
+      const simulatedSize = 504;
+      final inspected = TagInspectionResult(
+        uid: uid,
         isWritable: !_lockReadOnly,
-        maxSize: 504,
+        maxSize: simulatedSize,
+        usedBytes: msg.byteLength,
         records: NdefEncoder.decodeMessage(msg),
+        technologies: const ['NDEF', 'NfcA / ISO 14443-A', 'NTAG215'],
+        manufacturer: NfcChipCatalog.identifyManufacturer(uid),
+        chipEstimate: NfcChipCatalog.estimateChipModel(
+          uidHex: uid,
+          maxSize: simulatedSize,
+        ),
+        rawMessage: msg,
         scannedAt: DateTime.now(),
         isSimulated: true,
       );
+      _recordInspection(inspected);
       notifyListeners();
       return;
     }
 
     _isReadingTag = true;
+    _isAuditModeActive = continuous;
     notifyListeners();
 
-    await _nfcService.readSingleTag(
+    await _nfcService.readTags(
+      continuous: continuous,
       onRead: (result) {
-        _isReadingTag = false;
-        _lastInspectedTag = result;
+        if (!continuous) _isReadingTag = false;
+        _recordInspection(result);
         _readerError = null;
         notifyListeners();
       },
       onError: (err) {
-        _isReadingTag = false;
+        if (!continuous) _isReadingTag = false;
         _readerError = err;
         notifyListeners();
       },
+      onEnded: () {
+        _isReadingTag = false;
+        _isAuditModeActive = false;
+        notifyListeners();
+      },
     );
+  }
+
+  Future<void> stopAuditScan() async {
+    _isReadingTag = false;
+    _isAuditModeActive = false;
+    await _nfcService.stopSession(alertMessageIos: 'Auditoria finalizada.');
+    notifyListeners();
+  }
+
+  /// Starts a Pro Utility batch operation (Clone 1->N, Erase Batch, Lock Batch).
+  Future<void> startUtilityOperation(NfcUtilityMode mode) async {
+    _activeUtilityMode = mode;
+    _utilityProcessedCount = 0;
+
+    if (_simulationMode || !_nfcService.isNativeNfcPlatform) {
+      _utilityStatus =
+          'Modo Simulação: clique em "Simular Tag" para testar ${mode.label}.';
+      notifyListeners();
+      return;
+    }
+
+    _utilityStatus = '${mode.label} ativo — aproxime as tags em sequência...';
+    notifyListeners();
+
+    await _nfcService.startUtilityBatchSession(
+      mode: mode,
+      cloneSourceMessage: _lastInspectedTag?.rawMessage,
+      onTagProcessed: (outcome) {
+        if (outcome.success) {
+          _utilityProcessedCount++;
+          _utilityStatus =
+              '✓ ${mode.label}: $_utilityProcessedCount tag(s) processada(s) (última UID ${outcome.tagUid ?? '-'})';
+          _addLog(_utilityStatus);
+        } else {
+          _utilityStatus = outcome.errorMessage ?? 'Erro na tag.';
+          _addLog(_utilityStatus, isError: true);
+        }
+        notifyListeners();
+      },
+      onSessionEnded: (reason) {
+        _activeUtilityMode = null;
+        _utilityStatus = reason;
+        notifyListeners();
+      },
+    );
+  }
+
+  void simulateUtilityTagTap() {
+    if (_activeUtilityMode == null) return;
+    _utilityProcessedCount++;
+    final uid = _randomNxpUid();
+    _utilityStatus =
+        '✓ [Simulado] ${_activeUtilityMode!.label}: $_utilityProcessedCount tag(s) (UID $uid)';
+    _addLog(_utilityStatus);
+    notifyListeners();
+  }
+
+  Future<void> stopUtilityOperation() async {
+    _activeUtilityMode = null;
+    await _nfcService.stopSession(alertMessageIos: 'Operação encerrada.');
+    _utilityStatus = 'Operação pausada ($_utilityProcessedCount processadas).';
+    notifyListeners();
+  }
+
+  void _recordInspection(TagInspectionResult result) {
+    _lastInspectedTag = result;
+    _scanHistory.insert(0, result);
+    if (_scanHistory.length > 500) {
+      _scanHistory.removeLast();
+    }
+  }
+
+  String _randomNxpUid() {
+    final random = Random();
+    final rest = List.generate(
+      6,
+      (_) => random
+          .nextInt(256)
+          .toRadixString(16)
+          .padLeft(2, '0')
+          .toUpperCase(),
+    ).join(':');
+    return '04:$rest'; // 04 = NXP Semiconductors
   }
 
   void _handleTagOutcome(TagWriteOutcome outcome) {
@@ -494,7 +660,7 @@ class BatchController extends ChangeNotifier {
         isError: isError,
       ),
     );
-    if (_logs.length > 100) {
+    if (_logs.length > 200) {
       _logs.removeLast();
     }
   }

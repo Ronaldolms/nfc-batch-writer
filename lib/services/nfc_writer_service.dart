@@ -7,7 +7,17 @@ import 'package:nfc_manager/nfc_manager_android.dart';
 import 'package:nfc_manager/nfc_manager_ios.dart';
 import 'package:nfc_manager_ndef/nfc_manager_ndef.dart';
 
+import '../models/nfc_chip_catalog.dart';
 import 'ndef_encoder.dart';
+
+enum NfcUtilityMode {
+  clone('Clonar Tag (1 → N)'),
+  erase('Apagar / Formatar em Lote'),
+  lockReadOnly('Bloquear Somente-Leitura em Lote');
+
+  const NfcUtilityMode(this.label);
+  final String label;
+}
 
 class TagInspectionResult {
   const TagInspectionResult({
@@ -16,6 +26,11 @@ class TagInspectionResult {
     required this.maxSize,
     required this.records,
     required this.scannedAt,
+    this.technologies = const [],
+    this.manufacturer = 'Desconhecido',
+    this.chipEstimate = 'Tag NFC',
+    this.usedBytes = 0,
+    this.rawMessage,
     this.isSimulated = false,
   });
 
@@ -24,7 +39,16 @@ class TagInspectionResult {
   final int maxSize;
   final List<DecodedRecordPreview> records;
   final DateTime scannedAt;
+  final List<String> technologies;
+  final String manufacturer;
+  final String chipEstimate;
+  final int usedBytes;
+  final NdefMessage? rawMessage;
   final bool isSimulated;
+
+  double get usageRatio =>
+      maxSize <= 0 ? 0 : (usedBytes / maxSize).clamp(0.0, 1.0);
+  int get freeBytes => (maxSize - usedBytes).clamp(0, maxSize);
 }
 
 class TagWriteOutcome {
@@ -59,13 +83,6 @@ class NfcWriterService {
   }
 
   /// Starts a continuous sequential batch-writing NFC session.
-  ///
-  /// - On **iOS**, uses `NfcManagerIos.instance.tagSessionBegin` with
-  ///   `invalidateAfterFirstRead: false`, updates the native CoreNFC alert
-  ///   banner live, waits [cooldownMs], and calls `tagSessionRestartPolling()`
-  ///   to write multiple tags inside the same session without closing the sheet.
-  /// - On **Android**, keeps the foreground NFC session active across tags with
-  ///   a cooldown guard so consecutive tags are written one by one.
   Future<void> startBatchSession({
     required NdefMessage? Function() getNextMessage,
     required String Function() getPromptMessage,
@@ -78,7 +95,7 @@ class NfcWriterService {
   }) async {
     if (!isNativeNfcPlatform) {
       onSessionEnded(
-        'Chip NFC indisponível nesta plataforma. Use o Modo Simulação para testar.',
+        'Chip NFC indisponível nesta plataforma. Use o Modo Simulação ou exporte CSV para NXP TagWriter.',
       );
       return;
     }
@@ -156,7 +173,6 @@ class NfcWriterService {
             onTagProcessed(TagWriteOutcome(success: true, tagUid: uid));
           }
         } else if (defaultTargetPlatform == TargetPlatform.android) {
-          // On Android, try formatting blank non-NDEF tags automatically.
           final formatable = NdefFormatableAndroid.from(tag);
           if (formatable != null) {
             if (shouldLockReadOnly()) {
@@ -185,7 +201,6 @@ class NfcWriterService {
           );
         }
 
-        // Check if queue still has pending items
         final hasMore = getNextMessage() != null;
         if (!hasMore) {
           await stopSession(alertMessageIos: 'Todas as tags gravadas!');
@@ -255,6 +270,115 @@ class NfcWriterService {
     }
   }
 
+  /// Starts a continuous Pro utility session: Clone 1->N, Batch Erase, or Batch Lock.
+  Future<void> startUtilityBatchSession({
+    required NfcUtilityMode mode,
+    NdefMessage? cloneSourceMessage,
+    required void Function(TagWriteOutcome outcome) onTagProcessed,
+    required void Function(String reason) onSessionEnded,
+  }) async {
+    if (!isNativeNfcPlatform) {
+      onSessionEnded('Modo nativo requer iPhone ou Android com NFC.');
+      return;
+    }
+    if (mode == NfcUtilityMode.clone && cloneSourceMessage == null) {
+      onSessionEnded('Leia primeiro uma tag modelo antes de clonar.');
+      return;
+    }
+
+    String? lastUid;
+    var isBusy = false;
+
+    Future<void> handleTag(NfcTag tag) async {
+      if (isBusy) return;
+      isBusy = true;
+      try {
+        final uid = extractTagUid(tag);
+        if (uid != null && uid == lastUid) {
+          onTagProcessed(
+            TagWriteOutcome(
+              success: false,
+              tagUid: uid,
+              wasDuplicateUid: true,
+              errorMessage: 'Mesma tag ($uid). Encoste a próxima tag.',
+            ),
+          );
+          if (defaultTargetPlatform == TargetPlatform.iOS) {
+            await Future<void>.delayed(const Duration(milliseconds: 1200));
+            await NfcManagerIos.instance.tagSessionRestartPolling();
+          }
+          return;
+        }
+
+        final ndef = Ndef.from(tag);
+        if (ndef == null) {
+          onTagProcessed(
+            TagWriteOutcome(
+              success: false,
+              tagUid: uid,
+              errorMessage: 'Tag sem suporte NDEF.',
+            ),
+          );
+        } else if (!ndef.isWritable) {
+          onTagProcessed(
+            TagWriteOutcome(
+              success: false,
+              tagUid: uid,
+              errorMessage: 'Tag bloqueada (somente leitura).',
+            ),
+          );
+        } else {
+          switch (mode) {
+            case NfcUtilityMode.clone:
+              await ndef.write(message: cloneSourceMessage!);
+            case NfcUtilityMode.erase:
+              await ndef.write(message: NdefEncoder.createEmptyMessage());
+            case NfcUtilityMode.lockReadOnly:
+              await ndef.writeLock();
+          }
+          lastUid = uid;
+          onTagProcessed(TagWriteOutcome(success: true, tagUid: uid));
+        }
+
+        if (defaultTargetPlatform == TargetPlatform.iOS) {
+          await NfcManagerIos.instance.tagSessionSetAlertMessage(
+            alertMessage: '✓ Sucesso! Aproxime a próxima tag...',
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          await NfcManagerIos.instance.tagSessionRestartPolling();
+        }
+      } catch (e) {
+        onTagProcessed(
+          TagWriteOutcome(success: false, errorMessage: 'Erro: $e'),
+        );
+      } finally {
+        isBusy = false;
+      }
+    }
+
+    const pollingOptions = {
+      NfcPollingOption.iso14443,
+      NfcPollingOption.iso15693,
+      NfcPollingOption.iso18092,
+    };
+
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      await NfcManagerIos.instance.tagSessionBegin(
+        pollingOptions: pollingOptions,
+        alertMessage: '${mode.label}: aproxime a tag NFC...',
+        invalidateAfterFirstRead: false,
+        didDetectTag: handleTag,
+        didInvalidateWithError: (error) =>
+            onSessionEnded('Sessão encerrada: ${error.message}'),
+      );
+    } else {
+      await NfcManager.instance.startSession(
+        pollingOptions: pollingOptions,
+        onDiscovered: handleTag,
+      );
+    }
+  }
+
   Future<void> stopSession({
     String? alertMessageIos,
     String? errorMessageIos,
@@ -269,68 +393,152 @@ class NfcWriterService {
       } else {
         await NfcManager.instance.stopSession();
       }
-    } catch (_) {
-      // Session already stopped
-    }
+    } catch (_) {}
   }
 
-  /// Reads and decodes a single NFC tag for verification/inspection.
-  Future<void> readSingleTag({
+  /// Reads and deeply analyzes a single NFC tag (or continuous audit scan if [continuous] is true).
+  Future<void> readTags({
+    bool continuous = false,
     required void Function(TagInspectionResult result) onRead,
     required void Function(String error) onError,
+    void Function()? onEnded,
   }) async {
     if (!isNativeNfcPlatform) {
       onError('Leitura real requer iPhone ou Android com NFC.');
       return;
     }
 
+    var isBusy = false;
+
+    Future<void> handleRead(NfcTag tag) async {
+      if (isBusy) return;
+      isBusy = true;
+      try {
+        final uid = extractTagUid(tag) ?? 'Desconhecido';
+        final techs = extractTechnologies(tag);
+        final ndef = Ndef.from(tag);
+        if (ndef == null) {
+          final partial = TagInspectionResult(
+            uid: uid,
+            isWritable: false,
+            maxSize: 0,
+            records: const [],
+            scannedAt: DateTime.now(),
+            technologies: techs,
+            manufacturer: NfcChipCatalog.identifyManufacturer(uid),
+            chipEstimate: NfcChipCatalog.estimateChipModel(
+              uidHex: uid,
+              maxSize: 0,
+              technologies: techs,
+            ),
+            usedBytes: 0,
+          );
+          if (!continuous) {
+            await stopSession(alertMessageIos: 'Tag detectada (sem NDEF).');
+          }
+          onRead(partial);
+          return;
+        }
+
+        final message = ndef.cachedMessage ?? await ndef.read();
+        final decoded = message != null
+            ? NdefEncoder.decodeMessage(message)
+            : const <DecodedRecordPreview>[];
+        final used = message?.byteLength ?? 0;
+
+        final result = TagInspectionResult(
+          uid: uid,
+          isWritable: ndef.isWritable,
+          maxSize: ndef.maxSize,
+          records: decoded,
+          scannedAt: DateTime.now(),
+          technologies: techs,
+          manufacturer: NfcChipCatalog.identifyManufacturer(uid),
+          chipEstimate: NfcChipCatalog.estimateChipModel(
+            uidHex: uid,
+            maxSize: ndef.maxSize,
+            technologies: techs,
+          ),
+          usedBytes: used,
+          rawMessage: message,
+        );
+
+        if (!continuous) {
+          await stopSession(alertMessageIos: 'Tag analisada com sucesso!');
+        } else if (defaultTargetPlatform == TargetPlatform.iOS) {
+          await NfcManagerIos.instance.tagSessionSetAlertMessage(
+            alertMessage: '✓ Lida ($uid)! Aproxime a próxima...',
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 1000));
+          await NfcManagerIos.instance.tagSessionRestartPolling();
+        }
+        onRead(result);
+      } catch (e) {
+        if (!continuous) {
+          await stopSession(errorMessageIos: 'Erro na leitura.');
+        }
+        onError('Erro ao ler tag: $e');
+      } finally {
+        isBusy = false;
+      }
+    }
+
+    const pollingOptions = {
+      NfcPollingOption.iso14443,
+      NfcPollingOption.iso15693,
+      NfcPollingOption.iso18092,
+    };
+
     try {
-      await NfcManager.instance.startSession(
-        pollingOptions: const {
-          NfcPollingOption.iso14443,
-          NfcPollingOption.iso15693,
-          NfcPollingOption.iso18092,
-        },
-        alertMessageIos: 'Aproxime uma tag NFC para inspecionar seu conteúdo.',
-        invalidateAfterFirstReadIos: true,
-        onSessionErrorIos: (err) {
-          if (err.code !=
-              NfcReaderErrorCodeIos.readerSessionInvalidationErrorUserCanceled) {
-            onError(err.message);
-          }
-        },
-        onDiscovered: (NfcTag tag) async {
-          try {
-            final uid = extractTagUid(tag) ?? 'Desconhecido';
-            final ndef = Ndef.from(tag);
-            if (ndef == null) {
-              await stopSession(errorMessageIos: 'Tag sem suporte a NDEF.');
-              onError('Tag detectada (UID: $uid), mas não possui formato NDEF.');
-              return;
+      if (continuous && defaultTargetPlatform == TargetPlatform.iOS) {
+        await NfcManagerIos.instance.tagSessionBegin(
+          pollingOptions: pollingOptions,
+          alertMessage: 'Auditoria contínua: aproxime as tags em sequência...',
+          invalidateAfterFirstRead: false,
+          didDetectTag: handleRead,
+          didInvalidateWithError: (_) => onEnded?.call(),
+        );
+      } else {
+        await NfcManager.instance.startSession(
+          pollingOptions: pollingOptions,
+          alertMessageIos: 'Aproxime uma tag NFC para análise profunda.',
+          invalidateAfterFirstReadIos: !continuous,
+          onSessionErrorIos: (err) {
+            if (err.code !=
+                NfcReaderErrorCodeIos
+                    .readerSessionInvalidationErrorUserCanceled) {
+              onError(err.message);
             }
-            final message = ndef.cachedMessage ?? await ndef.read();
-            final decoded = message != null
-                ? NdefEncoder.decodeMessage(message)
-                : const <DecodedRecordPreview>[];
-            await stopSession(alertMessageIos: 'Tag lida com sucesso!');
-            onRead(
-              TagInspectionResult(
-                uid: uid,
-                isWritable: ndef.isWritable,
-                maxSize: ndef.maxSize,
-                records: decoded,
-                scannedAt: DateTime.now(),
-              ),
-            );
-          } catch (e) {
-            await stopSession(errorMessageIos: 'Erro na leitura.');
-            onError('Erro ao ler tag: $e');
-          }
-        },
-      );
+            onEnded?.call();
+          },
+          onDiscovered: handleRead,
+        );
+      }
     } catch (e) {
       onError('Não foi possível iniciar leitura NFC: $e');
+      onEnded?.call();
     }
+  }
+
+  static List<String> extractTechnologies(NfcTag tag) {
+    final techs = <String>[];
+    try {
+      if (Ndef.from(tag) != null) techs.add('NDEF');
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        final androidTag = NfcTagAndroid.from(tag);
+        if (androidTag != null) {
+          techs.addAll(
+            androidTag.techList.map((t) => t.split('.').last),
+          );
+        }
+      } else if (defaultTargetPlatform == TargetPlatform.iOS) {
+        if (MiFareIos.from(tag) != null) techs.add('MiFare / ISO14443-A');
+        if (Iso7816Ios.from(tag) != null) techs.add('ISO7816 (Type 4)');
+        if (Iso15693Ios.from(tag) != null) techs.add('ISO15693 (Type 5)');
+        if (FeliCaIos.from(tag) != null) techs.add('FeliCa (Type 3)');
+      }
+    } catch (_) {}
+    return techs.toSet().toList();
   }
 
   static String? extractTagUid(NfcTag tag) {
