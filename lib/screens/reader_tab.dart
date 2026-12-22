@@ -3,17 +3,21 @@ import 'package:flutter/services.dart';
 
 import '../models/nfc_chip_catalog.dart';
 import '../services/file_downloader.dart';
+import '../services/poker_nfc_engine.dart';
 import '../state/batch_controller.dart';
+import '../widgets/content_editor_sheet.dart';
 
 class ReaderTab extends StatelessWidget {
   const ReaderTab({
     super.key,
     required this.controller,
     required this.onClonedToQueue,
+    required this.onGoToPoker,
   });
 
   final BatchController controller;
   final VoidCallback onClonedToQueue;
+  final VoidCallback onGoToPoker;
 
   void _copy(BuildContext context, String text, String label) {
     Clipboard.setData(ClipboardData(text: text));
@@ -142,6 +146,17 @@ class ReaderTab extends StatelessWidget {
             builder: (context) {
               final uidFmt = NfcChipCatalog.formatUid(result.uid);
               final qaMatch = controller.findMatchingQueueItem(result);
+              final primaryText = result.records.isNotEmpty
+                  ? result.records.first.content
+                  : '';
+              final pokerCard = PokerNfcEngine.parseCardPayload(
+                primaryText,
+                uid: result.uid,
+              );
+              final pokerChip = PokerNfcEngine.parseChipPayload(
+                primaryText,
+                uid: result.uid,
+              );
               final pctLabel =
                   '${(result.usageRatio * 100).toStringAsFixed(0)}%';
               return Card(
@@ -150,6 +165,53 @@ class ReaderTab extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (pokerCard != null || pokerChip != null) ...[
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0B4F3A),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.casino_rounded,
+                                color: Colors.amberAccent,
+                                size: 28,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  pokerCard != null
+                                      ? 'Carta de Poker detectada: ${pokerCard.display} (${pokerCard.fullName}) • Baralho ${pokerCard.deckId}'
+                                      : 'Ficha de Poker detectada: Valor ${pokerChip!.value} • Clube ${pokerChip.clubId} (${pokerChip.serial})',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              FilledButton(
+                                onPressed: () {
+                                  if (pokerCard != null) {
+                                    controller.applyPokerCard(pokerCard);
+                                  } else if (pokerChip != null) {
+                                    controller.applyPokerChip(pokerChip);
+                                  }
+                                  onGoToPoker();
+                                },
+                                child: Text(
+                                  pokerCard != null
+                                      ? 'Enviar à Mesa'
+                                      : 'Somar ao Pote',
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       if (qaMatch != null) ...[
                         Container(
                           width: double.infinity,
@@ -323,6 +385,32 @@ class ReaderTab extends StatelessWidget {
                             },
                             icon: const Icon(Icons.copy_all_rounded, size: 18),
                             label: const Text('Clonar 10× p/ Fila'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              final base = controller.cloneInspectedTagToQueue(
+                                copies: 1,
+                              );
+                              if (base == 0 || controller.items.isEmpty) return;
+                              final added = controller.items.last;
+                              final edited = await showModalBottomSheet(
+                                context: context,
+                                isScrollControlled: true,
+                                useSafeArea: true,
+                                builder: (_) => ContentEditorSheet(
+                                  contentType: added.type,
+                                  existingItem: added,
+                                ),
+                              );
+                              if (edited != null &&
+                                  edited is List &&
+                                  edited.isNotEmpty) {
+                                controller.updateItem(edited.first);
+                                onClonedToQueue();
+                              }
+                            },
+                            icon: const Icon(Icons.edit_rounded, size: 18),
+                            label: const Text('Editar & Regravar'),
                           ),
                           OutlinedButton.icon(
                             onPressed: () => _copy(

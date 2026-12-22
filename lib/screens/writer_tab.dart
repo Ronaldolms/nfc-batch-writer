@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:nfc_manager/nfc_manager.dart';
 
+import '../models/nfc_batch_item.dart';
+import '../models/nfc_content_type.dart';
 import '../services/ndef_encoder.dart';
 import '../state/batch_controller.dart';
 import '../widgets/nxp_export_dialog.dart';
 
-class WriterTab extends StatelessWidget {
+class WriterTab extends StatefulWidget {
   const WriterTab({
     super.key,
     required this.controller,
@@ -14,6 +16,51 @@ class WriterTab extends StatelessWidget {
 
   final BatchController controller;
   final VoidCallback onGoToQueue;
+
+  @override
+  State<WriterTab> createState() => _WriterTabState();
+}
+
+class _WriterTabState extends State<WriterTab> {
+  final TextEditingController _quickInputCtrl = TextEditingController();
+  String _quickKind = 'url';
+
+  @override
+  void dispose() {
+    _quickInputCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runQuickWrite() async {
+    final val = _quickInputCtrl.text.trim();
+    if (val.isEmpty) return;
+    final now = DateTime.now().microsecondsSinceEpoch;
+    final NfcBatchItem item;
+    if (_quickKind == 'url') {
+      item = NfcBatchItem(
+        id: '${now}_quick',
+        type: NfcContentType.url,
+        label: 'Rápida: $val',
+        fields: {'url': val},
+      );
+    } else if (_quickKind == 'whatsapp') {
+      item = NfcBatchItem(
+        id: '${now}_quick',
+        type: NfcContentType.whatsapp,
+        label: 'WhatsApp: $val',
+        fields: {'phone': val, 'message': ''},
+      );
+    } else {
+      item = NfcBatchItem(
+        id: '${now}_quick',
+        type: NfcContentType.text,
+        label: 'Texto: $val',
+        fields: {'text': val, 'lang': 'pt'},
+      );
+    }
+    _quickInputCtrl.clear();
+    await widget.controller.quickWriteSingleItem(item);
+  }
 
   String _formatDuration(Duration d) {
     final m = d.inMinutes;
@@ -28,6 +75,7 @@ class WriterTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
     final theme = Theme.of(context);
     final current = controller.currentItem;
     final next = controller.nextPendingAfterCurrent;
@@ -47,6 +95,76 @@ class WriterTab extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        // Quick 1-Tag Instant Writer
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.flash_on_rounded,
+                      color: theme.colorScheme.primary,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Escrita Rápida (1 Tag Instantânea)',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    DropdownButton<String>(
+                      value: _quickKind,
+                      isDense: true,
+                      items: const [
+                        DropdownMenuItem(value: 'url', child: Text('URL')),
+                        DropdownMenuItem(value: 'text', child: Text('Texto')),
+                        DropdownMenuItem(
+                          value: 'whatsapp',
+                          child: Text('WhatsApp'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _quickKind = v);
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _quickInputCtrl,
+                        decoration: InputDecoration(
+                          hintText: _quickKind == 'url'
+                              ? 'https://meusite.com'
+                              : _quickKind == 'whatsapp'
+                                  ? '5511999999999'
+                                  : 'Digite o texto ou PKR:DECK01:AS...',
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        onSubmitted: (_) => _runQuickWrite(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: _runQuickWrite,
+                      child: const Text('Gravar'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+
         // Free iPhone NXP TagWriter shortcut banner on Web
         if (!controller.isNativeNfcPlatform && controller.items.isNotEmpty) ...[
           Card(
@@ -321,7 +439,7 @@ class WriterTab extends StatelessWidget {
                     spacing: 10,
                     children: [
                       OutlinedButton.icon(
-                        onPressed: onGoToQueue,
+                        onPressed: widget.onGoToQueue,
                         icon: const Icon(Icons.list),
                         label: const Text('Ver Fila'),
                       ),
@@ -374,19 +492,29 @@ class WriterTab extends StatelessWidget {
           ],
           Row(
             children: [
+              if (controller.writtenCount > 0) ...[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: controller.undoLastWritten,
+                    icon: const Icon(Icons.undo_rounded),
+                    label: const Text('Desfazer'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: controller.skipCurrentItem,
                   icon: const Icon(Icons.skip_next_rounded),
-                  label: const Text('Pular Atual'),
+                  label: const Text('Pular'),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
                 child: FilledButton.tonalIcon(
                   onPressed: controller.stopBatchWriting,
                   icon: const Icon(Icons.stop_rounded),
-                  label: const Text('Pausar Sessão'),
+                  label: const Text('Pausar'),
                 ),
               ),
             ],

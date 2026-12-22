@@ -490,6 +490,10 @@ vcard,João Silva,João Silva,+5511988887777,joao@empresa.com
       case NfcContentType.appStore:
       case NfcContentType.antiCounterfeit:
       case NfcContentType.webhook:
+      case NfcContentType.accessPass:
+      case NfcContentType.patrolPoint:
+      case NfcContentType.productPassport:
+      case NfcContentType.petTag:
         final uri = NdefEncoder.previewText(item.type, item.fields).trim();
         return (row: ['LINK', uri], isFallback: false);
 
@@ -524,8 +528,11 @@ vcard,João Silva,João Silva,+5511988887777,joao@empresa.com
         return (row: ['TEXT_RECORD', payload, 'pt'], isFallback: false);
 
       case NfcContentType.medicalIce:
+      case NfcContentType.pokerCard:
+      case NfcContentType.pokerChip:
+      case NfcContentType.pokerPlayer:
         final txt = NdefEncoder.previewText(item.type, item.fields).trim();
-        return (row: ['TEXT_RECORD', txt, 'pt'], isFallback: false);
+        return (row: ['TEXT_RECORD', txt, 'en'], isFallback: false);
 
       case NfcContentType.wifi:
         final ssid = (item.fields['ssid'] ?? '').trim();
@@ -548,6 +555,7 @@ vcard,João Silva,João Silva,+5511988887777,joao@empresa.com
       case NfcContentType.externalRecord:
       case NfcContentType.calendarEvent:
       case NfcContentType.assetTag:
+      case NfcContentType.gameItem:
       case NfcContentType.rawHex:
         final compact = NdefEncoder.previewText(item.type, item.fields)
             .replaceAll('\r\n', ' | ')

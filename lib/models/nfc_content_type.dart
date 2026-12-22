@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 enum NfcContentCategory {
+  pokerGames('Poker & Jogos'),
   webSocial('Web & Social'),
   businessMarketing('Negócios & Marketing'),
   textData('Texto & Dados'),
@@ -37,6 +38,157 @@ class NfcFieldSpec {
 }
 
 enum NfcContentType {
+  // === POKER & JOGOS ===
+  pokerCard(
+    csvKey: 'poker_card',
+    name: 'Carta de Poker NFC (♠♥♦♣)',
+    category: NfcContentCategory.pokerGames,
+    ndefFormat: 'Compact PKR (16 B)',
+    compatibility: 'iOS + Android + Mesa Poker',
+    iosAutoOpen: false,
+    icon: Icons.style_rounded,
+    description:
+        'Etiqueta ultrarrápida para cartas de baralho NFC (ex.: PKR:DECK01:AS).',
+    fields: [
+      NfcFieldSpec(
+        key: 'deckId',
+        label: 'ID do Baralho / Mesa',
+        hint: 'DECK01',
+        defaultValue: 'DECK01',
+      ),
+      NfcFieldSpec(
+        key: 'rank',
+        label: 'Valor da Carta',
+        hint: 'A',
+        defaultValue: 'A',
+        options: [
+          'A', 'K', 'Q', 'J', '10', '9', '8', '7', '6', '5', '4', '3', '2',
+        ],
+      ),
+      NfcFieldSpec(
+        key: 'suit',
+        label: 'Naipe',
+        hint: '♠ Espadas (S)',
+        defaultValue: '♠ Espadas (S)',
+        options: [
+          '♠ Espadas (S)',
+          '♥ Copas (H)',
+          '♦ Ouros (D)',
+          '♣ Paus (C)',
+        ],
+      ),
+    ],
+  ),
+  pokerChip(
+    csvKey: 'poker_chip',
+    name: 'Ficha de Poker / Cassino NFC',
+    category: NfcContentCategory.pokerGames,
+    ndefFormat: 'Compact CHIP + Anti-Fraude',
+    compatibility: 'iOS + Android + Mesa Poker',
+    iosAutoOpen: false,
+    icon: Icons.monetization_on_rounded,
+    description:
+        'Grava valor da ficha, clube, serial {n:5} e token anti-falsificação {rand6}.',
+    fields: [
+      NfcFieldSpec(
+        key: 'clubId',
+        label: 'Clube / Torneio',
+        hint: 'CLUB01',
+        defaultValue: 'CLUB01',
+      ),
+      NfcFieldSpec(
+        key: 'value',
+        label: 'Valor da Ficha',
+        hint: '100',
+        defaultValue: '100',
+        options: ['5', '10', '25', '100', '500', '1000', '5000', '25000'],
+      ),
+      NfcFieldSpec(
+        key: 'serial',
+        label: 'Serial ({n:5})',
+        hint: 'SN{n:5}',
+        defaultValue: 'SN{n:5}',
+      ),
+      NfcFieldSpec(
+        key: 'token',
+        label: 'Token Anti-Fraude ({rand6})',
+        hint: '{rand6}',
+        defaultValue: '{rand6}',
+        required: false,
+      ),
+    ],
+  ),
+  pokerPlayer(
+    csvKey: 'poker_player',
+    name: 'Cartão de Jogador / Assento Poker',
+    category: NfcContentCategory.pokerGames,
+    ndefFormat: 'Well-Known Text (SEAT)',
+    compatibility: 'iOS + Android + Mesa Poker',
+    iosAutoOpen: false,
+    icon: Icons.badge_rounded,
+    description:
+        'Crachá NFC do jogador: mesa, assento, nome e buy-in inicial.',
+    fields: [
+      NfcFieldSpec(
+        key: 'tableId',
+        label: 'Mesa / Torneio',
+        hint: 'MESA-01',
+        defaultValue: 'MESA-01',
+      ),
+      NfcFieldSpec(
+        key: 'seat',
+        label: 'Assento',
+        hint: 'P{n:2}',
+        defaultValue: 'P{n:2}',
+      ),
+      NfcFieldSpec(
+        key: 'playerName',
+        label: 'Nome do Jogador',
+        hint: 'Jogador {n}',
+        defaultValue: 'Jogador {n}',
+      ),
+      NfcFieldSpec(
+        key: 'buyIn',
+        label: 'Buy-in / Stack Inicial',
+        hint: '10000',
+        defaultValue: '10000',
+        keyboardType: TextInputType.number,
+      ),
+    ],
+  ),
+  gameItem(
+    csvKey: 'game_item',
+    name: 'Jogo / RPG / Caça ao Tesouro',
+    category: NfcContentCategory.pokerGames,
+    ndefFormat: 'MIME (application/json)',
+    compatibility: 'iOS + Android',
+    iosAutoOpen: false,
+    icon: Icons.sports_esports_rounded,
+    description:
+        'Cartas colecionáveis, peças de tabuleiro, itens RPG e pistas interativas.',
+    fields: [
+      NfcFieldSpec(key: 'game', label: 'Nome do Jogo', hint: 'Aventura NFC'),
+      NfcFieldSpec(
+        key: 'itemName',
+        label: 'Nome do Item / Carta',
+        hint: 'Espada Lendária #{n}',
+      ),
+      NfcFieldSpec(
+        key: 'rarity',
+        label: 'Raridade',
+        hint: 'Épico',
+        defaultValue: 'Raro',
+        options: ['Comum', 'Raro', 'Épico', 'Lendário', 'Mítico'],
+      ),
+      NfcFieldSpec(
+        key: 'power',
+        label: 'Pontos / Poder / Ação',
+        hint: '100',
+        defaultValue: '100',
+      ),
+    ],
+  ),
+
   // === WEB & SOCIAL ===
   url(
     csvKey: 'url',
@@ -876,6 +1028,125 @@ enum NfcContentType {
       ),
     ],
   ),
+  accessPass(
+    csvKey: 'access_pass',
+    name: 'Ingresso / Credencial / Acesso VIP',
+    category: NfcContentCategory.industrySecurity,
+    ndefFormat: 'Well-Known URI (Ticket)',
+    compatibility: 'iOS + Android',
+    iosAutoOpen: true,
+    icon: Icons.qr_code_2_rounded,
+    description:
+        'Pulseiras e credenciais de eventos com setor, número {n:5} e token {rand8}.',
+    fields: [
+      NfcFieldSpec(
+        key: 'checkinUrl',
+        label: 'URL de validação / portaria',
+        hint: 'https://evento.com/checkin',
+        keyboardType: TextInputType.url,
+      ),
+      NfcFieldSpec(
+        key: 'sector',
+        label: 'Setor / Categoria',
+        hint: 'VIP',
+        defaultValue: 'VIP',
+        options: ['VIP', 'Pista', 'Backstage', 'Staff', 'Imprensa'],
+      ),
+      NfcFieldSpec(
+        key: 'ticketId',
+        label: 'ID do Ingresso',
+        hint: 'TKT-{n:5}-{rand6}',
+        defaultValue: 'TKT-{n:5}-{rand6}',
+      ),
+    ],
+  ),
+  patrolPoint(
+    csvKey: 'patrol',
+    name: 'Ronda de Segurança / Ponto NFC',
+    category: NfcContentCategory.industrySecurity,
+    ndefFormat: 'Well-Known URI (Check-in)',
+    compatibility: 'iOS + Android',
+    iosAutoOpen: true,
+    icon: Icons.shield_rounded,
+    description:
+        'Checkpoints de vigilância, limpeza, manutenção predial ou registro de ponto.',
+    fields: [
+      NfcFieldSpec(
+        key: 'baseUrl',
+        label: 'URL do sistema de ronda',
+        hint: 'https://ronda.empresa.com/check',
+        keyboardType: TextInputType.url,
+      ),
+      NfcFieldSpec(
+        key: 'checkpoint',
+        label: 'Código do Posto',
+        hint: 'POSTO-{n:3}',
+        defaultValue: 'POSTO-{n:3}',
+      ),
+      NfcFieldSpec(
+        key: 'zone',
+        label: 'Andar / Bloco (opcional)',
+        hint: 'BLOCO-A',
+        required: false,
+      ),
+    ],
+  ),
+  productPassport(
+    csvKey: 'passport',
+    name: 'Passaporte Digital / Garantia',
+    category: NfcContentCategory.industrySecurity,
+    ndefFormat: 'Well-Known URI (DPP)',
+    compatibility: 'iOS + Android',
+    iosAutoOpen: true,
+    icon: Icons.workspace_premium_rounded,
+    description:
+        'Manual, certificado de garantia, origem e rastreio unitário do produto.',
+    fields: [
+      NfcFieldSpec(
+        key: 'portalUrl',
+        label: 'URL do portal do produto',
+        hint: 'https://garantia.marca.com/dpp',
+        keyboardType: TextInputType.url,
+      ),
+      NfcFieldSpec(
+        key: 'model',
+        label: 'Modelo / SKU',
+        hint: 'MOD-PRO-2026',
+      ),
+      NfcFieldSpec(
+        key: 'serial',
+        label: 'Número de Série',
+        hint: 'SN-{n:6}',
+        defaultValue: 'SN-{n:6}',
+      ),
+    ],
+  ),
+  petTag(
+    csvKey: 'pet_tag',
+    name: 'Pet Tag (Coleira Inteligente)',
+    category: NfcContentCategory.communication,
+    ndefFormat: 'Well-Known URI (WhatsApp)',
+    compatibility: 'iOS + Android',
+    iosAutoOpen: true,
+    icon: Icons.pets_rounded,
+    description:
+        'Quem encontrar seu pet encosta o celular e já abre WhatsApp com aviso pronto.',
+    fields: [
+      NfcFieldSpec(key: 'petName', label: 'Nome do Pet', hint: 'Thor'),
+      NfcFieldSpec(
+        key: 'ownerPhone',
+        label: 'WhatsApp do Tutor (DDI+DDD)',
+        hint: '5511999999999',
+        keyboardType: TextInputType.phone,
+      ),
+      NfcFieldSpec(
+        key: 'note',
+        label: 'Aviso / Recompensa (opcional)',
+        hint: 'Estou perdido! Por favor me devolva ao meu tutor.',
+        required: false,
+      ),
+    ],
+  ),
 
   // === AVANÇADO / BRUTO ===
   mime(
@@ -1021,6 +1292,14 @@ enum NfcContentType {
       'patrimonio' || 'estoque' || 'sku' => NfcContentType.assetTag,
       'iot' || 'api' => NfcContentType.webhook,
       'hex' || 'raw' => NfcContentType.rawHex,
+      'poker' || 'carta' || 'card' => NfcContentType.pokerCard,
+      'ficha' || 'chip' => NfcContentType.pokerChip,
+      'jogador' || 'seat' => NfcContentType.pokerPlayer,
+      'jogo' || 'rpg' => NfcContentType.gameItem,
+      'ingresso' || 'ticket' || 'vip' => NfcContentType.accessPass,
+      'ronda' || 'checkpoint' => NfcContentType.patrolPoint,
+      'garantia' || 'dpp' => NfcContentType.productPassport,
+      'pet' || 'coleira' => NfcContentType.petTag,
       _ => null,
     };
   }
@@ -1049,6 +1328,20 @@ class NfcQuickPreset {
   final bool isSequence;
 
   static const List<NfcQuickPreset> all = [
+    NfcQuickPreset(
+      title: 'Fichas de Poker 100',
+      subtitle: 'Lote c/ serial + anti-fraude',
+      icon: Icons.monetization_on_rounded,
+      type: NfcContentType.pokerChip,
+      labelTemplate: 'Ficha 100 #{n:4}',
+      fields: {
+        'clubId': 'CLUB01',
+        'value': '100',
+        'serial': 'SN{n:5}',
+        'token': '{rand6}',
+      },
+      defaultCount: 50,
+    ),
     NfcQuickPreset(
       title: 'Avaliação Google 5★',
       subtitle: 'Placa de balcão / reviews',

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'screens/catalog_tab.dart';
+import 'screens/poker_tab.dart';
 import 'screens/queue_tab.dart';
 import 'screens/reader_tab.dart';
 import 'screens/tools_tab.dart';
@@ -156,6 +157,7 @@ class _HomeShellState extends State<_HomeShell> {
           'Fila Sequencial (Lote)',
           'Gravar Lote NFC',
           'Analisar & Auditar Tag',
+          'Poker NFC Studio ♠♥♦♣',
           'Ferramentas Pro & 1M Tags',
         ];
 
@@ -190,7 +192,7 @@ class _HomeShellState extends State<_HomeShell> {
               CatalogTab(
                 controller: widget.controller,
                 onAddedToQueue: () => setState(() => _tabIndex = 1),
-                onGoToTools: () => setState(() => _tabIndex = 4),
+                onGoToTools: () => setState(() => _tabIndex = 5),
               ),
               QueueTab(
                 controller: widget.controller,
@@ -204,6 +206,11 @@ class _HomeShellState extends State<_HomeShell> {
               ReaderTab(
                 controller: widget.controller,
                 onClonedToQueue: () => setState(() => _tabIndex = 1),
+                onGoToPoker: () => setState(() => _tabIndex = 4),
+              ),
+              PokerTab(
+                controller: widget.controller,
+                onGoToQueue: () => setState(() => _tabIndex = 1),
               ),
               ToolsTab(
                 controller: widget.controller,
@@ -245,12 +252,17 @@ class _HomeShellState extends State<_HomeShell> {
               const NavigationDestination(
                 icon: Icon(Icons.document_scanner_outlined),
                 selectedIcon: Icon(Icons.document_scanner),
-                label: 'Analisar',
+                label: 'Ler',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.casino_outlined),
+                selectedIcon: Icon(Icons.casino_rounded),
+                label: 'Poker',
               ),
               const NavigationDestination(
                 icon: Icon(Icons.build_circle_outlined),
                 selectedIcon: Icon(Icons.build_circle_rounded),
-                label: 'Pro / 1M',
+                label: 'Pro/1M',
               ),
             ],
           ),

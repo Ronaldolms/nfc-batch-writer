@@ -3,15 +3,18 @@
 Suíte profissional completa para **escrever, ler, analisar, clonar, apagar, travar e auditar tags NFC em massa** — preparada para desde 1 tag até operações industriais de **1.000.000+ tags**.
 
 ## Funcionalidades
-- **Catálogo com 32 Aplicações NFC + Modelos Prontos (1 Clique):**
+- **Catálogo com 40 Aplicações NFC + Modelos Prontos (1 Clique):**
+  - *Poker & Jogos:* Carta de Poker NFC (52 cartas em 1 clique), Ficha de Poker Anti-Fraude (valor + serial + token), Assento/Jogador Poker e Itens RPG/Jogos.
   - *Web & Social:* URL, Redes Sociais (9 plataformas), Smart Poster composto (`Sp`), Música/Podcast.
   - *Negócios & Marketing:* Avaliação Google 5★, Cardápio Digital/Mesa, Link com UTM, Cupom/Sorteio, Pix, Crypto (BTC/ETH/SOL).
   - *Texto & Dados:* Texto UTF-8, Evento de Calendário (iCal), Ficha Médica/Emergência (ICE).
-  - *Comunicação:* WhatsApp, Telefone, SMS, E-mail, Contato vCard 3.0, FaceTime.
+  - *Comunicação:* WhatsApp, Telefone, SMS, E-mail, Contato vCard 3.0, FaceTime, Pet Tag (Coleira Inteligente).
   - *Conexão & Rede:* Wi-Fi (WSC/WPS binário), Bluetooth (OOB).
   - *Localização & Apps:* GPS/Maps, Atalho do iPhone (`shortcuts://`), App Store/Google Play, Android App (AAR), Deep Link.
-  - *Indústria & Segurança:* Selo de Autenticidade/Anti-Pirataria (`{n:6}` + `{rand8}`/`{uuid}`), Patrimônio/Estoque JSON, Webhook/IoT.
+  - *Indústria & Segurança:* Selo de Autenticidade/Anti-Pirataria (`{n:6}` + `{rand8}`/`{uuid}`), Patrimônio/Estoque JSON, Webhook/IoT, Ingresso/Acesso VIP, Ronda de Segurança, Passaporte Digital (DPP).
   - *Avançado:* MIME/JSON, Registro Externo e Registro Hexadecimal Bruto (Raw NDEF).
+- **Poker NFC Studio (Aba Dedicada):** Gerador de baralho completo de 52/54 cartas NFC em 1 clique, gerador de fichas anti-fraude, **Mesa Texas Hold'em Ao Vivo** com leitura de cartas, **Avaliador Automático de Mãos** (Royal Flush até Carta Alta) e **Contador de Pote por Fichas NFC**.
+- **Escrita & Leitura Pro:** Escrita Rápida 1-Tag, Verificação Pós-Gravação byte-a-byte (QA), Vibração Tátil, Desfazer Última, Velocímetro/ETA, Reconhecimento Inteligente na Leitura e Editar & Regravar.
 - **Multi-Registro NDEF na mesma tag** (ex.: URL + Texto + Android App juntos).
 - **Fábrica Industrial de Lotes (1.000.000+ tags):** gera blocos CSV paginados (até 100.000 tags/arquivo) com `{n:7}`, `{rand8}`, `{uuid}`, `{hex8}`, `{date}` prontos para **NFC TagWriter by NXP (iPhone)** ou gravação industrial.
 - **Analisador Profundo & Auditoria:** identifica fabricante ISO, estima chip (NTAG213/215/216/424 DNA), barra visual de memória, UID em 4 formatos, Hex/ASCII Dump por registro, clonagem 1→N e exportação CSV de inventário.

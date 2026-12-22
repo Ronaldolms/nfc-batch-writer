@@ -5,13 +5,14 @@ import 'package:nfc_batch_writer/models/nfc_chip_catalog.dart';
 import 'package:nfc_batch_writer/models/nfc_content_type.dart';
 import 'package:nfc_batch_writer/services/csv_batch_service.dart';
 import 'package:nfc_batch_writer/services/ndef_encoder.dart';
+import 'package:nfc_batch_writer/services/poker_nfc_engine.dart';
 import 'package:nfc_batch_writer/state/batch_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('NdefEncoder (32 tipos + Multi-Registro + Smart Poster)', () {
+  group('NdefEncoder (40 tipos + Multi-Registro + Smart Poster)', () {
     test('codifica e decodifica URL com compressão de prefixo https://', () {
       final msg = NdefEncoder.encodeFields(
         NfcContentType.url,
@@ -64,8 +65,31 @@ void main() {
       expect(decoded[2].content, 'com.whatsapp');
     });
 
-    test('codifica todos os 32 tipos NDEF sem erro', () {
+    test('codifica todos os 40 tipos NDEF sem erro', () {
       final sampleData = <NfcContentType, Map<String, String>>{
+        NfcContentType.pokerCard: {
+          'deckId': 'DECK01',
+          'rank': 'A',
+          'suit': '♠ Espadas (S)',
+        },
+        NfcContentType.pokerChip: {
+          'clubId': 'CLUB01',
+          'value': '500',
+          'serial': 'SN00001',
+          'token': 'A1B2C3',
+        },
+        NfcContentType.pokerPlayer: {
+          'tableId': 'MESA-01',
+          'seat': 'P01',
+          'playerName': 'Ronaldo',
+          'buyIn': '10000',
+        },
+        NfcContentType.gameItem: {
+          'game': 'RPG NFC',
+          'itemName': 'Espada',
+          'rarity': 'Lendário',
+          'power': '999',
+        },
         NfcContentType.url: {'url': 'https://exemplo.com'},
         NfcContentType.social: {'platform': 'Instagram', 'handle': '@teste'},
         NfcContentType.smartPoster: {
@@ -125,6 +149,11 @@ void main() {
           'target': '+5511999999999',
           'audioOnly': 'Vídeo',
         },
+        NfcContentType.petTag: {
+          'petName': 'Thor',
+          'ownerPhone': '5511999999999',
+          'note': 'Me devolva',
+        },
         NfcContentType.wifi: {
           'ssid': 'Loja',
           'password': '123',
@@ -160,6 +189,21 @@ void main() {
           'tagId': 'P-01',
           'action': 'checkin',
         },
+        NfcContentType.accessPass: {
+          'checkinUrl': 'https://evento.com/in',
+          'sector': 'VIP',
+          'ticketId': 'TKT-00001',
+        },
+        NfcContentType.patrolPoint: {
+          'baseUrl': 'https://ronda.com/check',
+          'checkpoint': 'POSTO-001',
+          'zone': 'A',
+        },
+        NfcContentType.productPassport: {
+          'portalUrl': 'https://dpp.marca.com/p',
+          'model': 'PRO-26',
+          'serial': 'SN-000001',
+        },
         NfcContentType.mime: {
           'mimeType': 'application/json',
           'data': '{"ok":true}',
@@ -177,12 +221,74 @@ void main() {
       };
 
       expect(sampleData.length, NfcContentType.values.length);
-      expect(NfcContentType.values.length, 32);
+      expect(NfcContentType.values.length, 40);
       for (final entry in sampleData.entries) {
         final msg = NdefEncoder.encodeFields(entry.key, entry.value);
         expect(msg.records.isNotEmpty, isTrue);
         expect(msg.byteLength, greaterThan(3));
       }
+    });
+  });
+
+  group('PokerNfcEngine (Baralho 52 Cartas, Fichas & Avaliador Hold\'em)', () {
+    test('gera baralho completo de 52 e 54 cartas e faz parse de carta/ficha',
+        () {
+      final deck52 = PokerNfcEngine.generateFullDeckItems(deckId: 'MESA1');
+      expect(deck52.length, 52);
+      final deck54 = PokerNfcEngine.generateFullDeckItems(
+        deckId: 'MESA1',
+        includeJokers: true,
+      );
+      expect(deck54.length, 54);
+
+      final parsedCard = PokerNfcEngine.parseCardPayload('PKR:MESA1:AS');
+      expect(parsedCard, isNotNull);
+      expect(parsedCard!.rank, 14);
+      expect(parsedCard.suit, PokerSuit.spades);
+      expect(parsedCard.display, 'A♠');
+
+      final parsedChip =
+          PokerNfcEngine.parseChipPayload('CHIP:CLUB01:V500:SN00042:K8M4P9');
+      expect(parsedChip, isNotNull);
+      expect(parsedChip!.value, 500);
+      expect(parsedChip.serial, 'SN00042');
+    });
+
+    test('avalia Royal Flush, Full House e Sequência A-2-3-4-5 corretamente',
+        () {
+      final royal = PokerNfcEngine.evaluateBestHand([
+        const PokerCard(rank: 14, suit: PokerSuit.spades),
+        const PokerCard(rank: 13, suit: PokerSuit.spades),
+        const PokerCard(rank: 12, suit: PokerSuit.spades),
+        const PokerCard(rank: 11, suit: PokerSuit.spades),
+        const PokerCard(rank: 10, suit: PokerSuit.spades),
+        const PokerCard(rank: 2, suit: PokerSuit.hearts),
+        const PokerCard(rank: 3, suit: PokerSuit.clubs),
+      ]);
+      expect(royal, isNotNull);
+      expect(royal!.categoryRank, 9);
+      expect(royal.handName, contains('Royal Flush'));
+
+      final wheel = PokerNfcEngine.evaluateBestHand([
+        const PokerCard(rank: 14, suit: PokerSuit.hearts),
+        const PokerCard(rank: 2, suit: PokerSuit.clubs),
+        const PokerCard(rank: 3, suit: PokerSuit.diamonds),
+        const PokerCard(rank: 4, suit: PokerSuit.spades),
+        const PokerCard(rank: 5, suit: PokerSuit.hearts),
+      ]);
+      expect(wheel, isNotNull);
+      expect(wheel!.categoryRank, 4);
+
+      final fullHouse = PokerNfcEngine.evaluateBestHand([
+        const PokerCard(rank: 13, suit: PokerSuit.spades),
+        const PokerCard(rank: 13, suit: PokerSuit.hearts),
+        const PokerCard(rank: 13, suit: PokerSuit.diamonds),
+        const PokerCard(rank: 9, suit: PokerSuit.clubs),
+        const PokerCard(rank: 9, suit: PokerSuit.spades),
+      ]);
+      expect(fullHouse, isNotNull);
+      expect(fullHouse!.categoryRank, 6);
+      expect(royal.compareTo(fullHouse), greaterThan(0));
     });
   });
 
@@ -263,12 +369,12 @@ void main() {
     });
   });
 
-  group('BatchController', () {
+  group('BatchController (Lote, Undo, QA, JSON Backup e Mesa Poker)', () {
     setUp(() {
       SharedPreferences.setMockInitialValues({});
     });
 
-    test('grava lote em sequência, registra histórico e clona tag analisada',
+    test('grava lote, desfaz última, valida QA, faz backup JSON e opera Mesa Poker',
         () async {
       final controller = BatchController();
       await controller.init();
@@ -287,6 +393,11 @@ void main() {
       expect(controller.writtenCount, 1);
       expect(controller.scanHistory.length, 1);
 
+      // Undo last written restores pending state
+      expect(controller.undoLastWritten(), isTrue);
+      expect(controller.writtenCount, 0);
+
+      controller.simulateTagTap();
       controller.simulateTagTap(forceDuplicate: true);
       expect(controller.writtenCount, 1);
 
@@ -299,30 +410,59 @@ void main() {
       expect(controller.totalCount, 5);
 
       // QA match & technical report
-      final match = controller.findMatchingQueueItem(controller.lastInspectedTag!);
+      final match =
+          controller.findMatchingQueueItem(controller.lastInspectedTag!);
       expect(match, isNotNull);
-      final report = controller.buildTechnicalReport(controller.lastInspectedTag!);
+      final report =
+          controller.buildTechnicalReport(controller.lastInspectedTag!);
       expect(report, contains('RELATÓRIO TÉCNICO NFC STUDIO PRO'));
       expect(report, contains('Auditoria QA: VALIDADA'));
 
-      // JSON backup & restore
+      // JSON backup & restore into fresh clean storage
       final backupJson = controller.exportQueueJson();
       expect(backupJson, contains('"app": "NFC Studio Pro"'));
+      SharedPreferences.setMockInitialValues({});
       final restored = BatchController();
       await restored.init();
       final count = restored.importQueueJson(backupJson);
       expect(count, 5);
       expect(restored.totalCount, 5);
+
+      // Live Poker Table workflow (cards + chips + duplicate guard)
+      controller.setPokerPlayerCount(2);
+      controller.resetPokerHand();
+      expect(controller.processPokerPayload('PKR:D1:AS'), isTrue);
+      expect(controller.processPokerPayload('PKR:D1:AS'), isFalse); // duplicate
+      expect(controller.processPokerPayload('PKR:D1:KS'), isTrue);
+      expect(controller.pokerHandFor(0).length, 2);
+      expect(controller.pokerDealTarget, 1); // auto-advanced to seat 2!
+      expect(
+        controller.processPokerPayload(
+          'CHIP:CLUB01:V500:SN01:ABC123',
+          uid: '04:11:22:33:44:55:66',
+        ),
+        isTrue,
+      );
+      expect(
+        controller.processPokerPayload(
+          'CHIP:CLUB01:V500:SN01:ABC123',
+          uid: '04:11:22:33:44:55:66',
+        ),
+        isFalse,
+      );
+      expect(controller.pokerPot, 500);
     });
   });
 
-  testWidgets('renderiza NFC Studio Pro com 5 abas e presets', (tester) async {
+  testWidgets('renderiza NFC Studio Pro com 6 abas (incluindo Poker e Pro/1M)',
+      (tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(const NfcBatchWriterApp());
     await tester.pumpAndSettle();
 
     expect(find.text('NFC Studio Pro — Catálogo'), findsOneWidget);
     expect(find.text('Modelos Prontos (1 Clique)'), findsOneWidget);
-    expect(find.text('Pro / 1M'), findsOneWidget);
+    expect(find.text('Poker'), findsOneWidget);
+    expect(find.text('Pro/1M'), findsOneWidget);
   });
 }

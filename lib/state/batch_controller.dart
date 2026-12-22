@@ -12,6 +12,7 @@ import '../models/nfc_content_type.dart';
 import '../services/csv_batch_service.dart';
 import '../services/ndef_encoder.dart';
 import '../services/nfc_writer_service.dart';
+import '../services/poker_nfc_engine.dart';
 
 class BatchLogEntry {
   const BatchLogEntry({
@@ -73,6 +74,23 @@ class BatchController extends ChangeNotifier {
   int _utilityProcessedCount = 0;
   String _utilityStatus = '';
 
+  // Live Poker NFC Table state
+  int _pokerPlayerCount = 4;
+  int _pokerDealTarget = 0; // 0..N-1 = Player index, -1 = Community Board
+  final List<PokerCard> _pokerBoard = [];
+  final Map<int, List<PokerCard>> _pokerPlayerHands = {
+    0: [],
+    1: [],
+    2: [],
+    3: [],
+  };
+  int _pokerPot = 0;
+  final List<PokerChipTag> _pokerPotChips = [];
+  final Set<String> _pokerCountedChipUids = {};
+  String _pokerBanner =
+      'Pronto! Encoste cartas NFC (ou simule) para distribuir na mesa e fichas NFC para somar ao pote.';
+  bool _isPokerScanning = false;
+
   ThemeMode get themeMode => _themeMode;
   List<NfcBatchItem> get items => List.unmodifiable(_items);
   List<BatchLogEntry> get logs => List.unmodifiable(_logs);
@@ -96,6 +114,16 @@ class BatchController extends ChangeNotifier {
   NfcUtilityMode? get activeUtilityMode => _activeUtilityMode;
   int get utilityProcessedCount => _utilityProcessedCount;
   String get utilityStatus => _utilityStatus;
+
+  int get pokerPlayerCount => _pokerPlayerCount;
+  int get pokerDealTarget => _pokerDealTarget;
+  List<PokerCard> get pokerBoard => List.unmodifiable(_pokerBoard);
+  List<PokerCard> pokerHandFor(int seatIndex) =>
+      List.unmodifiable(_pokerPlayerHands[seatIndex] ?? const []);
+  int get pokerPot => _pokerPot;
+  List<PokerChipTag> get pokerPotChips => List.unmodifiable(_pokerPotChips);
+  String get pokerBanner => _pokerBanner;
+  bool get isPokerScanning => _isPokerScanning;
 
   int get totalCount => _items.length;
   int get writtenCount =>
@@ -281,6 +309,274 @@ class BatchController extends ChangeNotifier {
     );
     _addLog('Item "${_items[idx].label}" pulado.');
     _saveToStorage();
+    notifyListeners();
+  }
+
+  /// Reverts the most recently written item back to Pending so it can be re-written.
+  bool undoLastWritten() {
+    for (int i = _items.length - 1; i >= 0; i--) {
+      if (_items[i].status == BatchItemStatus.written) {
+        _revertWritingToPending();
+        _items[i] = _items[i].copyWith(
+          status: BatchItemStatus.pending,
+          clearError: true,
+          clearTagUid: true,
+          clearWrittenAt: true,
+        );
+        _lastWrittenUid = null;
+        if (_isSessionActive) {
+          _markCurrentAsWriting();
+        }
+        _statusBanner =
+            'Desfeito: "${_items[i].label}" voltou para a fila para regravação.';
+        _addLog(_statusBanner);
+        _saveToStorage();
+        notifyListeners();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Inserts a quick single item at the front of the queue and starts writing immediately.
+  Future<void> quickWriteSingleItem(NfcBatchItem item) async {
+    _revertWritingToPending();
+    _items.insert(0, item);
+    _addLog('Escrita rápida adicionada: "${item.label}".');
+    _saveToStorage();
+    notifyListeners();
+    if (!_isSessionActive) {
+      await startBatchWriting();
+    } else {
+      _markCurrentAsWriting();
+      notifyListeners();
+    }
+  }
+
+  // === POKER NFC LIVE TABLE ACTIONS ===
+
+  void setPokerPlayerCount(int count) {
+    _pokerPlayerCount = count.clamp(2, 9);
+    for (int i = 0; i < _pokerPlayerCount; i++) {
+      _pokerPlayerHands.putIfAbsent(i, () => []);
+    }
+    if (_pokerDealTarget >= _pokerPlayerCount) {
+      _pokerDealTarget = -1;
+    }
+    notifyListeners();
+  }
+
+  void setPokerDealTarget(int target) {
+    _pokerDealTarget = target;
+    notifyListeners();
+  }
+
+  void resetPokerHand({bool resetPot = true}) {
+    _pokerBoard.clear();
+    for (int i = 0; i < _pokerPlayerCount; i++) {
+      _pokerPlayerHands[i] = [];
+    }
+    _pokerDealTarget = 0;
+    if (resetPot) {
+      _pokerPot = 0;
+      _pokerPotChips.clear();
+      _pokerCountedChipUids.clear();
+    }
+    _pokerBanner = 'Nova mão iniciada! Distribua as cartas para o Jogador 1.';
+    notifyListeners();
+  }
+
+  void clearPokerPot() {
+    _pokerPot = 0;
+    _pokerPotChips.clear();
+    _pokerCountedChipUids.clear();
+    _pokerBanner = 'Pote zerado.';
+    notifyListeners();
+  }
+
+  /// Applies a scanned NFC Poker card to the current deal target (auto-advances seats!).
+  bool applyPokerCard(PokerCard card) {
+    final alreadyOnTable = _pokerBoard.contains(card) ||
+        _pokerPlayerHands.values.any((hand) => hand.contains(card));
+    if (alreadyOnTable) {
+      _pokerBanner =
+          'Carta ${card.display} já está na mesa! (Proteção contra duplicidade)';
+      _triggerHaptic(isError: true);
+      notifyListeners();
+      return false;
+    }
+
+    if (_pokerDealTarget == -1) {
+      if (_pokerBoard.length >= 5) {
+        _pokerBanner = 'Board comunitário já possui as 5 cartas (Flop/Turn/River).';
+        notifyListeners();
+        return false;
+      }
+      _pokerBoard.add(card);
+      final stage = switch (_pokerBoard.length) {
+        1 || 2 || 3 => 'Flop',
+        4 => 'Turn',
+        _ => 'River',
+      };
+      _pokerBanner = 'Board ($stage): ${card.display} (${card.fullName})';
+    } else {
+      final hand = _pokerPlayerHands.putIfAbsent(_pokerDealTarget, () => []);
+      if (hand.length >= 2) {
+        // Find next player with < 2 cards or switch to Board
+        int nextSeat = -1;
+        for (int i = 0; i < _pokerPlayerCount; i++) {
+          if ((_pokerPlayerHands[i]?.length ?? 0) < 2) {
+            nextSeat = i;
+            break;
+          }
+        }
+        _pokerDealTarget = nextSeat;
+        return applyPokerCard(card);
+      }
+      hand.add(card);
+      _pokerBanner =
+          'Jogador ${_pokerDealTarget + 1} recebeu ${card.display} (${card.fullName})';
+      if (hand.length >= 2) {
+        if (_pokerDealTarget + 1 < _pokerPlayerCount) {
+          _pokerDealTarget++;
+        } else {
+          _pokerDealTarget = -1; // All players dealt -> move to Flop/Board!
+        }
+      }
+    }
+
+    _triggerHaptic(isError: false);
+    notifyListeners();
+    return true;
+  }
+
+  /// Counts a scanned NFC Poker chip into the live table pot (guards duplicate UID).
+  bool applyPokerChip(PokerChipTag chip) {
+    if (chip.tagUid != null && _pokerCountedChipUids.contains(chip.tagUid)) {
+      _pokerBanner =
+          'Ficha ${chip.serial} (valor ${chip.value}) já contada neste pote!';
+      _triggerHaptic(isError: true);
+      notifyListeners();
+      return false;
+    }
+    if (chip.tagUid != null) {
+      _pokerCountedChipUids.add(chip.tagUid!);
+    }
+    _pokerPot += chip.value;
+    _pokerPotChips.insert(0, chip);
+    _pokerBanner =
+        '+${chip.value} no pote! (Ficha ${chip.serial} • Total: $_pokerPot)';
+    _triggerHaptic(isError: false);
+    notifyListeners();
+    return true;
+  }
+
+  /// Processes any decoded NFC string on the Poker Table (card or chip).
+  bool processPokerPayload(String payload, {String? uid}) {
+    final card = PokerNfcEngine.parseCardPayload(payload, uid: uid);
+    if (card != null) return applyPokerCard(card);
+    final chip = PokerNfcEngine.parseChipPayload(payload, uid: uid);
+    if (chip != null) return applyPokerChip(chip);
+    _pokerBanner = 'Tag lida não é carta (PKR:...) nem ficha (CHIP:...): "$payload"';
+    notifyListeners();
+    return false;
+  }
+
+  /// Simulates scanning a random undealt card on the Poker Table.
+  void simulatePokerCardScan() {
+    final used = <PokerCard>{
+      ..._pokerBoard,
+      for (final h in _pokerPlayerHands.values) ...h,
+    };
+    final remaining = <PokerCard>[];
+    for (final suit in PokerSuit.values) {
+      for (final rank in PokerCard.allRanks) {
+        final c = PokerCard(rank: rank, suit: suit, deckId: 'SIM01');
+        if (!used.contains(c)) remaining.add(c);
+      }
+    }
+    if (remaining.isEmpty) {
+      _pokerBanner = 'Todas as 52 cartas já foram distribuídas!';
+      notifyListeners();
+      return;
+    }
+    final picked = remaining[Random().nextInt(remaining.length)];
+    applyPokerCard(picked);
+  }
+
+  /// Simulates scanning a poker chip of [value] into the pot.
+  void simulatePokerChipScan(int value) {
+    final uid = _randomNxpUid();
+    final chip = PokerChipTag(
+      clubId: 'CLUB01',
+      value: value,
+      serial: 'SN${(_pokerPotChips.length + 1).toString().padLeft(4, '0')}',
+      token: CsvBatchService.randomAlnum(6),
+      tagUid: uid,
+    );
+    applyPokerChip(chip);
+  }
+
+  /// Evaluates each player's best Texas Hold'em hand (player 2 cards + board).
+  Map<int, PokerHandEvaluation> evaluatePokerTableHands() {
+    final results = <int, PokerHandEvaluation>{};
+    if (_pokerBoard.length < 3) return results;
+    for (int i = 0; i < _pokerPlayerCount; i++) {
+      final hand = _pokerPlayerHands[i] ?? const [];
+      if (hand.length == 2) {
+        final eval = PokerNfcEngine.evaluateBestHand([...hand, ..._pokerBoard]);
+        if (eval != null) results[i] = eval;
+      }
+    }
+    return results;
+  }
+
+  /// Returns indices of winning seat(s) on the current Poker Table.
+  Set<int> currentPokerWinners() {
+    final evals = evaluatePokerTableHands();
+    if (evals.isEmpty) return const {};
+    PokerHandEvaluation? best;
+    for (final e in evals.values) {
+      if (best == null || e.compareTo(best) > 0) best = e;
+    }
+    return evals.entries
+        .where((entry) => entry.value.compareTo(best!) == 0)
+        .map((e) => e.key)
+        .toSet();
+  }
+
+  Future<void> startPokerLiveScan() async {
+    if (_isPokerScanning) return;
+    if (_simulationMode || !_nfcService.isNativeNfcPlatform) {
+      simulatePokerCardScan();
+      return;
+    }
+    _isPokerScanning = true;
+    _pokerBanner = 'Mesa Poker NFC ativa — encoste cartas ou fichas...';
+    notifyListeners();
+
+    await _nfcService.readTags(
+      continuous: true,
+      onRead: (result) {
+        _recordInspection(result);
+        if (result.records.isNotEmpty) {
+          processPokerPayload(result.records.first.content, uid: result.uid);
+        }
+      },
+      onError: (err) {
+        _pokerBanner = err;
+        notifyListeners();
+      },
+      onEnded: () {
+        _isPokerScanning = false;
+        notifyListeners();
+      },
+    );
+  }
+
+  Future<void> stopPokerLiveScan() async {
+    _isPokerScanning = false;
+    await _nfcService.stopSession(alertMessageIos: 'Mesa Poker pausada.');
     notifyListeners();
   }
 

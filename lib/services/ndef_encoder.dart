@@ -184,6 +184,28 @@ class NdefEncoder {
         ),
       NfcContentType.webhook => createUriRecord(_buildWebhookUri(fields)),
       NfcContentType.rawHex => _buildRawHexRecord(fields),
+      NfcContentType.pokerCard => createTextRecord(
+          _buildPokerCardPayload(fields),
+          languageCode: 'en',
+        ),
+      NfcContentType.pokerChip => createTextRecord(
+          _buildPokerChipPayload(fields),
+          languageCode: 'en',
+        ),
+      NfcContentType.pokerPlayer => createTextRecord(
+          _buildPokerPlayerPayload(fields),
+          languageCode: 'pt',
+        ),
+      NfcContentType.gameItem => createMimeRecord(
+          'application/json',
+          Uint8List.fromList(utf8.encode(_buildGameItemJson(fields))),
+        ),
+      NfcContentType.accessPass => createUriRecord(_buildAccessPassUri(fields)),
+      NfcContentType.patrolPoint =>
+        createUriRecord(_buildPatrolPointUri(fields)),
+      NfcContentType.productPassport =>
+        createUriRecord(_buildProductPassportUri(fields)),
+      NfcContentType.petTag => createUriRecord(_buildPetTagUri(fields)),
     };
   }
 
@@ -389,6 +411,14 @@ class NdefEncoder {
       NfcContentType.webhook => _buildWebhookUri(fields),
       NfcContentType.rawHex =>
         'TNF:${fields['tnf'] ?? 'wellKnown'} TYPE:0x${fields['typeHex'] ?? ''} PAYLOAD:${fields['payloadHex'] ?? ''}',
+      NfcContentType.pokerCard => _buildPokerCardPayload(fields),
+      NfcContentType.pokerChip => _buildPokerChipPayload(fields),
+      NfcContentType.pokerPlayer => _buildPokerPlayerPayload(fields),
+      NfcContentType.gameItem => _buildGameItemJson(fields),
+      NfcContentType.accessPass => _buildAccessPassUri(fields),
+      NfcContentType.patrolPoint => _buildPatrolPointUri(fields),
+      NfcContentType.productPassport => _buildProductPassportUri(fields),
+      NfcContentType.petTag => _buildPetTagUri(fields),
     };
   }
 
@@ -879,6 +909,88 @@ class NdefEncoder {
     if (params.isEmpty) return base;
     final sep = base.contains('?') ? '&' : '?';
     return '$base$sep${params.join('&')}';
+  }
+
+  static String _buildPokerCardPayload(Map<String, String> fields) {
+    final deck = (fields['deckId'] ?? 'DECK01').trim().toUpperCase();
+    final rawRank = (fields['rank'] ?? 'A').trim().toUpperCase();
+    final rankCode = rawRank == '10' ? 'T' : rawRank;
+    final rawSuit = (fields['suit'] ?? '♠ Espadas (S)').trim();
+    String suitCode = 'S';
+    if (rawSuit.contains('(H)') || rawSuit.contains('♥') || rawSuit == 'H') {
+      suitCode = 'H';
+    } else if (rawSuit.contains('(D)') ||
+        rawSuit.contains('♦') ||
+        rawSuit == 'D') {
+      suitCode = 'D';
+    } else if (rawSuit.contains('(C)') ||
+        rawSuit.contains('♣') ||
+        rawSuit == 'C') {
+      suitCode = 'C';
+    }
+    return 'PKR:$deck:$rankCode$suitCode';
+  }
+
+  static String _buildPokerChipPayload(Map<String, String> fields) {
+    final club = (fields['clubId'] ?? 'CLUB01').trim().toUpperCase();
+    final val = (fields['value'] ?? '100').replaceAll(RegExp(r'[^0-9]'), '');
+    final serial = (fields['serial'] ?? 'SN00001').trim().toUpperCase();
+    final token = (fields['token'] ?? '').trim().toUpperCase();
+    return 'CHIP:$club:V${val.isEmpty ? '100' : val}:$serial${token.isNotEmpty ? ':$token' : ''}';
+  }
+
+  static String _buildPokerPlayerPayload(Map<String, String> fields) {
+    final table = (fields['tableId'] ?? 'MESA-01').trim().toUpperCase();
+    final seat = (fields['seat'] ?? 'P01').trim().toUpperCase();
+    final name = (fields['playerName'] ?? 'Jogador').trim();
+    final buyIn = (fields['buyIn'] ?? '10000').trim();
+    return 'SEAT:$table:$seat:$name:BUYIN$buyIn';
+  }
+
+  static String _buildGameItemJson(Map<String, String> fields) {
+    return jsonEncode({
+      'game': (fields['game'] ?? 'NFC Game').trim(),
+      'item': (fields['itemName'] ?? 'Item').trim(),
+      'rarity': (fields['rarity'] ?? 'Raro').trim(),
+      'power': (fields['power'] ?? '100').trim(),
+    });
+  }
+
+  static String _buildAccessPassUri(Map<String, String> fields) {
+    final base = _normalizeUrl(fields['checkinUrl'] ?? '');
+    if (base.isEmpty) return '';
+    final sector = Uri.encodeComponent((fields['sector'] ?? 'VIP').trim());
+    final ticket = Uri.encodeComponent((fields['ticketId'] ?? '').trim());
+    final sep = base.contains('?') ? '&' : '?';
+    return '$base${sep}sector=$sector&ticket=$ticket';
+  }
+
+  static String _buildPatrolPointUri(Map<String, String> fields) {
+    final base = _normalizeUrl(fields['baseUrl'] ?? '');
+    if (base.isEmpty) return '';
+    final cp = Uri.encodeComponent((fields['checkpoint'] ?? '').trim());
+    final zone = (fields['zone'] ?? '').trim();
+    final sep = base.contains('?') ? '&' : '?';
+    return '$base${sep}point=$cp${zone.isNotEmpty ? '&zone=${Uri.encodeComponent(zone)}' : ''}';
+  }
+
+  static String _buildProductPassportUri(Map<String, String> fields) {
+    final base = _normalizeUrl(fields['portalUrl'] ?? '');
+    if (base.isEmpty) return '';
+    final model = Uri.encodeComponent((fields['model'] ?? '').trim());
+    final serial = Uri.encodeComponent((fields['serial'] ?? '').trim());
+    final sep = base.contains('?') ? '&' : '?';
+    return '$base${sep}model=$model&sn=$serial';
+  }
+
+  static String _buildPetTagUri(Map<String, String> fields) {
+    final phone = _cleanPhone(fields['ownerPhone'] ?? '');
+    final pet = (fields['petName'] ?? 'Pet').trim();
+    final note = (fields['note'] ?? '').trim();
+    final msg = note.isEmpty
+        ? 'Olá! Encontrei o pet $pet pela coleira NFC.'
+        : 'Olá! Encontrei $pet: $note';
+    return 'https://wa.me/$phone?text=${Uri.encodeComponent(msg)}';
   }
 
   static NdefRecord _buildRawHexRecord(Map<String, String> fields) {
