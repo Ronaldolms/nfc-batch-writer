@@ -455,15 +455,17 @@ void main() {
     });
   });
 
-  testWidgets('renderiza NFC Studio Pro com 6 abas (incluindo Poker e Pro/1M)',
+  testWidgets('renderiza tela inicial simples de 3 passos e 4 abas',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(const NfcBatchWriterApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('NFC Studio Pro — Catálogo'), findsOneWidget);
-    expect(find.text('Modelos Prontos (1 Clique)'), findsOneWidget);
+    expect(find.text('Gravar Tag NFC'), findsOneWidget);
+    expect(find.text('Escolha o que gravar na tag'), findsOneWidget);
+    expect(find.text('ENCOSTAR TAG E GRAVAR'), findsOneWidget);
+    expect(find.text('Ler'), findsOneWidget);
     expect(find.text('Poker'), findsOneWidget);
-    expect(find.text('Pro/1M'), findsOneWidget);
+    expect(find.text('Mais'), findsOneWidget);
   });
 }
